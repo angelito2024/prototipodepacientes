@@ -10,6 +10,10 @@ use Centro\Repositorio;
 final class Profesionales extends Repositorio
 {
     private const MODELOS = ['Comisión','Alquiler de espacio','Planilla','Honorarios'];
+    /** Cada cuánto se le liquida. 'A convenir' es para quien no tiene
+     *  acuerdo fijo: se le paga cuando se coordina, sin períodos. */
+    private const FRECUENCIAS = ['Semanal', 'Quincenal', 'Mensual', 'A convenir'];
+
     private const MODOS   = ['Por paciente','Por dia','Mensual'];
 
     public function clave(): string
@@ -31,7 +35,9 @@ final class Profesionales extends Repositorio
                     pr.modelo_pago, pr.monto_centro_sesion, pr.pago_virtual, pr.pago_presencial, pr.pago_colegio, pr.centro_colegio,
                     pr.alquiler_modo,
                     pr.alquiler_tarifa, pr.horario_texto, pr.saldo_por_pagar,
-                    pr.al_dia, pr.ultima_liquidacion, pr.liquidaciones_json
+                    pr.al_dia, pr.ultima_liquidacion, pr.liquidaciones_json,
+                    pr.frecuencia_pago, pr.dia_pago,
+                    pr.yape, pr.plin, pr.banco, pr.cuenta, pr.cci, pr.titular_cuenta
                FROM profesionales pr
                JOIN personas p ON p.id = pr.persona_id
               WHERE p.eliminado_en IS NULL
@@ -80,6 +86,21 @@ final class Profesionales extends Repositorio
                 'paid'                        => (int) $f['al_dia'] === 1,
                 'amountToPay'                 => (float) $f['saldo_por_pagar'],
                 'lastSettledDate'             => (string) ($f['ultima_liquidacion'] ?? ''),
+                // Cada profesional cobra a su ritmo: una semanal, otra
+                // quincenal, otra mensual. De esto sale en qué períodos se
+                // parte su deuda, y por tanto de qué mes se le debe.
+                // A dónde se le manda la plata. Sin esto, cada pago obliga a
+                // buscar el número en un WhatsApp de hace tres semanas.
+                'yape'                        => (string) ($f['yape'] ?? ''),
+                'plin'                        => (string) ($f['plin'] ?? ''),
+                'banco'                       => (string) ($f['banco'] ?? ''),
+                'cuenta'                      => (string) ($f['cuenta'] ?? ''),
+                'cci'                         => (string) ($f['cci'] ?? ''),
+                'titularCuenta'               => (string) ($f['titular_cuenta'] ?? ''),
+                'frecuenciaPago'              => (string) ($f['frecuencia_pago'] ?? 'Mensual'),
+                'diaPago'                     => $f['dia_pago'] === null
+                                                    ? null
+                                                    : (int) $f['dia_pago'],
                 // Cada pago guarda qué atenciones cubrió: con una sola fecha
                 // de corte, lo atendido el mismo día del pago se perdía.
                 'liquidaciones'               => json_decode((string) ($f['liquidaciones_json'] ?? '[]'), true) ?: [],
@@ -89,6 +110,15 @@ final class Profesionales extends Repositorio
             ];
         }
         return $salida;
+    }
+
+    /** El día del mes en que se le paga. Fuera de 1..31 no es un día:
+     *  se guarda nulo antes que un número que la base rechazaría. */
+    private static function diaDelMes($v): ?int
+    {
+        if ($v === null || $v === '') { return null; }
+        $n = (int) $v;
+        return ($n >= 1 && $n <= 31) ? $n : null;
     }
 
     /** @return array<int,list<array>> */
@@ -135,8 +165,10 @@ final class Profesionales extends Repositorio
                      modelo_pago, monto_centro_sesion,
                      pago_virtual, pago_presencial, pago_colegio, centro_colegio,
                      alquiler_modo, alquiler_tarifa, horario_texto, saldo_por_pagar,
-                     al_dia, ultima_liquidacion, liquidaciones_json)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     al_dia, ultima_liquidacion, liquidaciones_json,
+                     frecuencia_pago, dia_pago,
+                     yape, plin, banco, cuenta, cci, titular_cuenta)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON DUPLICATE KEY UPDATE
                     titulo=VALUES(titulo), carrera=VALUES(carrera),
                     especialidad=VALUES(especialidad), colegiatura=VALUES(colegiatura),
@@ -158,7 +190,12 @@ final class Profesionales extends Repositorio
                     horario_texto=VALUES(horario_texto),
                     saldo_por_pagar=VALUES(saldo_por_pagar),
                     al_dia=VALUES(al_dia),
-                    ultima_liquidacion=VALUES(ultima_liquidacion)',
+                    ultima_liquidacion=VALUES(ultima_liquidacion),
+                    frecuencia_pago=VALUES(frecuencia_pago),
+                    dia_pago=VALUES(dia_pago),
+                    yape=VALUES(yape), plin=VALUES(plin), banco=VALUES(banco),
+                    cuenta=VALUES(cuenta), cci=VALUES(cci),
+                    titular_cuenta=VALUES(titular_cuenta)',
                 [
                     $personaId,
                     self::nz($item['titulo'] ?? null),
@@ -187,6 +224,14 @@ final class Profesionales extends Repositorio
                         is_array($item['liquidaciones'] ?? null) ? $item['liquidaciones'] : [],
                         JSON_UNESCAPED_UNICODE
                     ),
+                    self::enum($item['frecuenciaPago'] ?? null, self::FRECUENCIAS, 'Mensual'),
+                    self::diaDelMes($item['diaPago'] ?? null),
+                    self::nz($item['yape'] ?? null),
+                    self::nz($item['plin'] ?? null),
+                    self::nz($item['banco'] ?? null),
+                    self::nz($item['cuenta'] ?? null),
+                    self::nz($item['cci'] ?? null),
+                    self::nz($item['titularCuenta'] ?? null),
                 ]
             );
 

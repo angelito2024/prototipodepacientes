@@ -31,7 +31,8 @@ final class Servicios extends Repositorio
         $salida = [];
         foreach (Database::todos(
             'SELECT uid, nombre, es_paquete, sesiones_paquete, precio,
-                    precio_texto, unidad, unidad_texto, descripcion, ambito
+                    precio_texto, unidad, unidad_texto, descripcion, ambito,
+                    precio_presencial, precio_virtual, precio_colegio
                FROM servicios WHERE activo = 1 ORDER BY id'
         ) as $f) {
             $esPaquete = (int) $f['es_paquete'] === 1;
@@ -48,6 +49,14 @@ final class Servicios extends Repositorio
                 'unit'            => (string) ($f['unidad_texto'] ?? $f['unidad']),
                 'ambito'          => (string) $f['ambito'],
                 'notes'           => (string) ($f['descripcion'] ?? ''),
+                // Al profesional no se le paga igual una sesión presencial
+                // que una virtual. En nulo, esta tarifa tiene precio único.
+                'precioPresencial' => $f['precio_presencial'] === null
+                                        ? null : (float) $f['precio_presencial'],
+                'precioVirtual'    => $f['precio_virtual'] === null
+                                        ? null : (float) $f['precio_virtual'],
+                'precioColegio'    => $f['precio_colegio'] === null
+                                        ? null : (float) $f['precio_colegio'],
             ];
         }
         return $salida;
@@ -77,14 +86,19 @@ final class Servicios extends Repositorio
             Database::query(
                 'INSERT INTO servicios
                     (uid, nombre, es_paquete, sesiones_paquete, precio, precio_texto,
-                     unidad, unidad_texto, descripcion, ambito, activo)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,1)
+                     unidad, unidad_texto, descripcion, ambito,
+                     precio_presencial, precio_virtual, precio_colegio, activo)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)
                  ON DUPLICATE KEY UPDATE
                     nombre=VALUES(nombre), es_paquete=VALUES(es_paquete),
                     sesiones_paquete=VALUES(sesiones_paquete), precio=VALUES(precio),
                     precio_texto=VALUES(precio_texto), unidad=VALUES(unidad),
                     unidad_texto=VALUES(unidad_texto), descripcion=VALUES(descripcion),
-                    ambito=VALUES(ambito), activo=1',
+                    ambito=VALUES(ambito),
+                    precio_presencial=VALUES(precio_presencial),
+                    precio_virtual=VALUES(precio_virtual),
+                    precio_colegio=VALUES(precio_colegio),
+                    activo=1',
                 [
                     $uid,
                     self::txt($item['name']),
@@ -104,6 +118,9 @@ final class Servicios extends Repositorio
                         self::AMBITOS,
                         self::ambitoDeducido(self::txt($item['name']), $esPaquete === 1)
                     ),
+                    self::montoONada($item['precioPresencial'] ?? null),
+                    self::montoONada($item['precioVirtual'] ?? null),
+                    self::montoONada($item['precioColegio'] ?? null),
                 ]
             );
         }
@@ -143,6 +160,16 @@ final class Servicios extends Repositorio
     }
 
     /** Misma regla que ambitoDeTarifa() del panel, para no discrepar. */
+    /** Un importe, o nada. Cero y vacío son lo mismo acá: «no se usa
+     *  esta modalidad», y guardarlo como 0.00 haría creer que se paga
+     *  cero por una sesión que en realidad no se ofrece. */
+    private static function montoONada($v): ?float
+    {
+        if ($v === null || $v === '') { return null; }
+        $n = (float) $v;
+        return $n > 0 ? round($n, 2) : null;
+    }
+
     private static function ambitoDeducido(string $nombre, bool $esPaquete): string
     {
         if ($esPaquete) {

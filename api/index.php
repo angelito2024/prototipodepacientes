@@ -452,6 +452,92 @@ try {
                 'hc_evoluciones');
             Http::ok(['ok' => true]);
 
+        case 'paquete_en_espera':
+        case 'paquete_reactivar':
+            // Pausar un paquete no es cerrarlo: el dinero y las sesiones
+            // quedan como están. Va por acción propia porque cambia el
+            // estado de una fila concreta, no la colección entera.
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            Auth::exigir();
+            if (!Auth::puede('pacientes.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(),
+                    ['accion' => $accion], 'paciente_paquetes');
+                Http::error('No tiene permiso para cambiar paquetes.', 403);
+            }
+            $cuerpo = Http::cuerpo();
+            $paq    = (string) ($cuerpo['paquete'] ?? '');
+            $r = $accion === 'paquete_reactivar'
+                ? \Centro\Repos\Pacientes::reactivar($paq)
+                : \Centro\Repos\Pacientes::ponerEnEspera($paq, (string) ($cuerpo['nota'] ?? ''));
+            if (!$r['ok']) { Http::error($r['error'], 409); }
+            Auth::auditar($accion === 'paquete_reactivar' ? 'PAQUETE_REACTIVADO' : 'PAQUETE_EN_ESPERA',
+                Auth::usuarioId(), ['paquete' => $paq], 'paciente_paquetes');
+            Http::ok(['ok' => true]);
+
+        case 'pagar_gasto':
+        case 'deshacer_pago_gasto':
+            // El alquiler, la luz y el internet se pagan todos los meses.
+            // Va por acción propia y no con la colección entera porque es
+            // una operación puntual: la clave única (gasto, mes) de la
+            // base impide pagar dos veces el mismo mes aunque haya dos
+            // pantallas abiertas, y eso una conciliación no lo garantiza.
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            Auth::exigir();
+            if (!Auth::puede('config.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(),
+                    ['accion' => $accion], 'gasto_pagos');
+                Http::error('No tiene permiso para registrar gastos.', 403);
+            }
+            $cuerpo  = Http::cuerpo();
+            $gasto   = (string) ($cuerpo['gasto'] ?? '');
+            $periodo = (string) ($cuerpo['periodo'] ?? '');
+            if ($accion === 'deshacer_pago_gasto') {
+                $r = \Centro\Repos\Gastos::deshacerMes($gasto, $periodo);
+                if (!$r['ok']) { Http::error($r['error'], 409); }
+                Auth::auditar('GASTO_PAGO_DESHECHO', Auth::usuarioId(),
+                    ['gasto' => $gasto, 'periodo' => $periodo], 'gasto_pagos');
+                Http::ok(['ok' => true]);
+            }
+            $r = \Centro\Repos\Gastos::pagarMes(
+                $gasto, $periodo,
+                (string) ($cuerpo['fecha'] ?? ''),
+                (float) ($cuerpo['monto'] ?? 0),
+                (string) ($cuerpo['nota'] ?? '')
+            );
+            if (!$r['ok']) { Http::error($r['error'], 409); }
+            Auth::auditar('GASTO_PAGADO', Auth::usuarioId(),
+                ['gasto' => $gasto, 'periodo' => $periodo,
+                 'monto' => $cuerpo['monto'] ?? 0], 'gasto_pagos');
+            Http::ok(['ok' => true]);
+
+        case 'numero_recibo':
+            // El número de un recibo no lo puede calcular el panel: dos
+            // pantallas abiertas sacarían el mismo "último + 1". Lo
+            // entrega el servidor, de a uno, y una vez entregado se gastó
+            // —aunque el pago se cancele después—, porque reutilizarlo
+            // pondría dos pagos distintos bajo el mismo papel.
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            Auth::exigir();
+            if (!Auth::puede('pagos.registrar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(),
+                    ['accion' => $accion], 'correlativos');
+                Http::error('No tiene permiso para registrar pagos.', 403);
+            }
+            $cuerpo = Http::cuerpo();
+            // El año del PAGO, no el de la atención: un recibo es de
+            // cuando se entregó la plata. Si no viene, el de hoy.
+            $anio = preg_match('/^\d{4}$/', (string) ($cuerpo['anio'] ?? ''))
+                ? (string) $cuerpo['anio']
+                : date('Y');
+            Http::ok(['ok' => true,
+                'numero' => \Centro\Correlativos::formateado('recibo_prof', 'R', $anio)]);
+
         case 'coleccion':
             manejarColeccion();
 

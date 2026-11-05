@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Centro\Repos;
 
+use Centro\Correlativos;
+
 use Centro\Auth;
 use Centro\Database;
 use Centro\Repositorio;
@@ -291,7 +293,7 @@ final class Citas extends Repositorio
             return;
         }
 
-        $codigo = sprintf('A-%04d-%05d', $anio, self::correlativo('atencion', (string) $anio));
+        $codigo = sprintf('A-%04d-%05d', $anio, Correlativos::siguiente('atencion', (string) $anio));
 
         // La condición del WHERE es la red: si entre la consulta de arriba
         // y este UPDATE otra pasada le puso código, esto no pisa nada.
@@ -302,28 +304,6 @@ final class Citas extends Repositorio
         );
     }
 
-    /**
-     * El siguiente número de una serie, sin que dos pedidos simultáneos
-     * reciban el mismo.
-     *
-     * Un SELECT MAX + 1 se rompe apenas haya dos personas trabajando a la
-     * vez —y eso es exactamente lo que viene con caja y admisión—. Este
-     * INSERT ... ON DUPLICATE KEY UPDATE es una sola operación atómica:
-     * MySQL serializa los pedidos por la clave de la fila y LAST_INSERT_ID
-     * devuelve, a cada conexión, el valor que le tocó a ella.
-     *
-     * Sirve igual para los recibos y para las ventas: por eso lleva ámbito.
-     */
-    private static function correlativo(string $ambito, string $periodo): int
-    {
-        Database::query(
-            'INSERT INTO correlativos (ambito, periodo, ultimo)
-                  VALUES (?, ?, LAST_INSERT_ID(1))
-             ON DUPLICATE KEY UPDATE ultimo = LAST_INSERT_ID(ultimo + 1)',
-            [$ambito, $periodo]
-        );
-        return (int) Database::valor('SELECT LAST_INSERT_ID()');
-    }
     /**
      * Quién más vino a esta misma sesión.
      *

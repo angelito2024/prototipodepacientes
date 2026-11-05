@@ -207,6 +207,7 @@ final class Pacientes extends Repositorio
             'SELECT p.paciente_id, p.uid, p.tipo_facturacion, p.sesiones_totales, p.sesiones_usadas,
                     p.sesiones_facturadas, p.precio_sesion, p.precio_total,
                     p.fecha_inicio, p.fecha_cierre, p.estado, p.concepto,
+                    p.en_espera_desde, p.en_espera_nota,
                     p.titular_id, tit.uid AS titular_uid
                FROM paciente_paquetes p
           LEFT JOIN personas tit ON tit.id = p.titular_id
@@ -233,6 +234,9 @@ final class Pacientes extends Repositorio
                     'packagePrice'     => $f['precio_total'] === null ? 0 : (float) $f['precio_total'],
                     'packageStartDate' => (string) $f['fecha_inicio'],
                     'concepto'         => (string) ($f['concepto'] ?? ''),
+                    // El identificador de la fila, para poder pausarlo o
+                    // reactivarlo sin tener que adivinar cuál es.
+                    'paqueteUid'       => (string) ($f['uid'] ?? ''),
                 ];
             } else {
                 $out[$pid]['historial'][] = [
@@ -247,6 +251,11 @@ final class Pacientes extends Repositorio
                     'concepto'        => (string) ($f['concepto'] ?? ''),
                     'iniciadoEl'      => (string) ($f['fecha_inicio'] ?? ''),
                     'cerradoEl'       => (string) ($f['fecha_cierre'] ?? ''),
+                    // Pausado, no terminado: el dinero y las sesiones
+                    // siguen intactos y puede volver a activarse.
+                    'enEspera'        => $f['estado'] === 'En espera',
+                    'enEsperaDesde'   => (string) ($f['en_espera_desde'] ?? ''),
+                    'enEsperaNota'    => (string) ($f['en_espera_nota'] ?? ''),
                 ];
             }
         }
@@ -577,4 +586,72 @@ final class Pacientes extends Repositorio
             }
         }
     }
+    /**
+     * Pausa un paquete sin cerrarlo.
+     *
+     * Hace falta cuando el paciente deja de venir y deja de
+     * contestar: no se le dio de alta y tampoco se le puede dar por
+     * perdido, porque pagó sesiones que no recibió. Dejarlo activo lo
+     * mantiene en las alertas todas las semanas; cerrarlo obliga a
+     * decidir hoy qué pasa con su dinero. Esto es la tercera salida.
+     *
+     * No toca el dinero ni las sesiones: eso se decide al cerrar.
+     *
+     * @return array{ok:bool,error?:string}
+     */
+    public static function ponerEnEspera(string $uid, string $nota = ''): array
+    {
+        $estado = Database::valor(
+            'SELECT estado FROM paciente_paquetes WHERE uid = ?', [$uid]
+        );
+        if ($estado === null) {
+            return ['ok' => false, 'error' => 'Ese paquete no existe.'];
+        }
+        if ($estado !== 'Activo') {
+            return ['ok' => false,
+                    'error' => 'Solo se puede poner en espera un paquete activo. '
+                             . 'Este está ' . mb_strtolower($estado) . '.'];
+        }
+        Database::query(
+            'UPDATE paciente_paquetes
+                SET estado = ?, en_espera_desde = CURDATE(), en_espera_nota = ?
+              WHERE uid = ?',
+            ['En espera', $nota !== '' ? $nota : null, $uid]
+        );
+        return ['ok' => true];
+    }
+
+    /** Vuelve a ponerlo en curso. Solo puede haber un paquete activo
+     *  por paciente: dos a la vez dejarían las sesiones sin saber a
+     *  cuál ir. */
+    public static function reactivar(string $uid): array
+    {
+        $fila = Database::uno(
+            'SELECT paciente_id, estado FROM paciente_paquetes WHERE uid = ?', [$uid]
+        );
+        if ($fila === null) {
+            return ['ok' => false, 'error' => 'Ese paquete no existe.'];
+        }
+        if ($fila['estado'] !== 'En espera') {
+            return ['ok' => false, 'error' => 'Ese paquete no está en espera.'];
+        }
+        $otro = Database::valor(
+            'SELECT uid FROM paciente_paquetes
+              WHERE paciente_id = ? AND estado = ? AND uid <> ?',
+            [$fila['paciente_id'], 'Activo', $uid]
+        );
+        if ($otro !== null) {
+            return ['ok' => false,
+                    'error' => 'Ese paciente ya tiene otro paquete en curso. '
+                             . 'Ciérralo antes de reactivar este.'];
+        }
+        Database::query(
+            'UPDATE paciente_paquetes
+                SET estado = ?, en_espera_desde = NULL, en_espera_nota = NULL
+              WHERE uid = ?',
+            ['Activo', $uid]
+        );
+        return ['ok' => true];
+    }
+
 }

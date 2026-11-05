@@ -520,6 +520,11 @@ final class Historia extends Repositorio
                 self::nz($e['objetivo'] ?? null),
                 self::nz($e['analisis'] ?? null),
                 self::nz($e['plan'] ?? null),
+                // De qué sesión es esta nota. La columna existía y la
+                // lectura ya la devolvía, pero al guardar se perdía: todas
+                // las notas entraban sueltas, y entonces no hay forma de
+                // saber qué atención quedó sin registrar.
+                self::citaIdDe($e['citaId'] ?? null),
             ];
             $id = $this->idNumerico($e['id'] ?? null, 'ev', 'hc_evoluciones', 'historia_id', $historiaId);
             if ($id !== null) {
@@ -529,15 +534,16 @@ final class Historia extends Repositorio
                 if ($firmada === null) {
                     Database::query(
                         'UPDATE hc_evoluciones SET historia_id=?, fecha=?, subjetivo=?,
-                                objetivo=?, analisis=?, plan=? WHERE id=?',
+                                objetivo=?, analisis=?, plan=?, cita_id=? WHERE id=?',
                         [...$params, $id]
                     );
                 }
                 $conservar[] = $id;
             } else {
                 Database::query(
-                    'INSERT INTO hc_evoluciones (historia_id, fecha, subjetivo, objetivo, analisis, plan)
-                     VALUES (?,?,?,?,?,?)',
+                    'INSERT INTO hc_evoluciones
+                        (historia_id, fecha, subjetivo, objetivo, analisis, plan, cita_id)
+                     VALUES (?,?,?,?,?,?,?)',
                     $params
                 );
                 $conservar[] = Database::ultimoId();
