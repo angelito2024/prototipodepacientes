@@ -994,6 +994,15 @@
         <div class="field" id="ci_authUserWrap"><label>Usuario</label><input id="ci_authUsername" placeholder="admin"></div>
         <div class="field" id="ci_authPassWrap"><label>Clave</label><input id="ci_authPassword" placeholder="Elige una clave"></div>
       </div>
+      <div class="field" style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:12px;margin-top:6px">
+        <label style="font-weight:700">Antes de sacarlo a internet</label>
+        <p class="hint" style="margin:2px 0 8px">En esta computadora hay cosas que son
+          normales y que afuera son una puerta abierta, y ninguna avisa sola. Esto las
+          revisa y dice qué hacer con cada una.</p>
+        <button type="button" class="btn secondary" onclick="revisarSiEstaListo()">
+          Revisar ahora</button>
+        <div id="ci_listoResultado" style="margin-top:10px"></div>
+      </div>
     </div>
     <div class="receiptActions">
       <button class="btn" onclick="saveCenterInfo()">Guardar</button>
@@ -1353,7 +1362,10 @@ function horaCorta(d){
   return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
 }
 
+/* El conteo de lo que falta se vuelve a pedir al actualizar: si no,
+   el aviso seguiría mostrando el número de cuando se abrió el panel. */
 async function refrescarTodo(btn){
+  pendientesDeHistoria = null;
   const b = btn || document.getElementById('refreshBtn');
   const txt = document.getElementById('refreshBtnText');
   const antes = txt ? txt.textContent : '';
@@ -1697,11 +1709,24 @@ function pintarEstadoDeCopias(btn, txt){
     : (peor === 1 ? 'Copia de ayer'
                   : `Copia de hace ${peor} días`);
 
+  // Los adjuntos clinicos (dibujos, protocolos, documentos firmados) no
+  // estan en el dump de MySQL: el vuelco guarda el rotulo y el archivo
+  // vive en disco. Se dice aparte, porque "la copia salio" sin ellos
+  // deja la historia clinica apuntando a archivos que ya no existen.
+  const ad = e.adjuntos;
+  const lineaAdjuntos = !ad ? ''
+    : (Number(ad.cuantos || 0) === 0
+        ? 'Todavia no hay adjuntos clinicos que respaldar.\n'
+        : 'Adjuntos clinicos: ' + ad.cuantos + ' archivo(s), ' + ad.mb + ' MB'
+          + (ad.fuera ? ', cifrados en OneDrive.\n'
+                      : ' - NO salieron de esta PC.\n'));
+
   btn.title = `Última copia: ${e.local.cuando} (${e.local.mb} MB). `
     + `Se guardan ${e.local.cuantas} en esta PC.\n${fuera}\n`
     + (e.tieneClave ? '' : 'OJO: falta respaldo\\clave.txt, así que nada sale cifrado ni sube.\n')
     + (e.fallas && e.fallas.length ? `\nÚltimos avisos:\n${e.fallas.join('\n')}\n` : '')
-    + '\nClic para descargar además una copia en JSON.';
+    + '\nClic para descargar además una copia en JSON.'
+    + lineaAdjuntos;
 }
 
 /* ===================== CÓMO VA SU PAQUETE ===========================
@@ -2089,6 +2114,16 @@ async function exportBackupJSON(){
     talleres: DB.talleres,
     personalEntries: DB.personalEntries, personalConfig: DB.personalConfig,
     prestamos: DB.prestamos, recaudaciones: DB.recaudaciones, juntas: DB.juntas,
+    /* Estas cuatro faltaban, y sin ellas la copia no sirve para mudarse:
+       se perdian la biblioteca de materiales con su licencia, el catalogo
+       de pruebas, y —lo que de verdad dolería— que se le entrego a cada
+       familia y que prueba respondio cada paciente. */
+    materiales: DB.materiales, materialEntregas: DB.materialEntregas,
+    pruebas: DB.pruebas, pruebaAplicaciones: DB.pruebaAplicaciones,
+    /* Los adjuntos NO van aca: son archivos en disco y un dibujo
+       escaneado en base64 reventaria el JSON. Van en el zip del respaldo
+       nocturno, y la pantalla lo dice en vez de dejarlo suponer. */
+    _adjuntosNoIncluidos: true,
   };
   const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2117,6 +2152,13 @@ async function importBackupFile(event){
     DB.payments = data.payments||[];
     DB.expenses = data.expenses||DEFAULT_EXPENSES;
     DB.calendarEvents = data.calendarEvents||[];
+    /* Lo que no venga en el archivo se deja como esta: un archivo viejo,
+       de antes de que estas colecciones se exportaran, no tiene por que
+       vaciar la biblioteca de materiales que ya esta cargada. */
+    if(Array.isArray(data.materiales))         DB.materiales = data.materiales;
+    if(Array.isArray(data.materialEntregas))   DB.materialEntregas = data.materialEntregas;
+    if(Array.isArray(data.pruebas))            DB.pruebas = data.pruebas;
+    if(Array.isArray(data.pruebaAplicaciones)) DB.pruebaAplicaciones = data.pruebaAplicaciones;
     DB.products = data.products||[];
     DB.centerInfo = data.centerInfo||DEFAULT_CENTER_INFO;
     DB.roomUsage = data.roomUsage||[];
@@ -3227,13 +3269,225 @@ function chipDeHabilitacion(pr){
   return `<span class="chip ${e.chip}">${esc(e.texto)}</span>`;
 }
 
+/* ===== Eliminar se pide, y el administrador resuelve ===============
+
+   El botón Eliminar borraba y ahí terminaba la historia. Con una sola
+   persona en el panel eso da igual —el dueño del centro responde ante sí
+   mismo—. Con una psicóloga y una recepcionista deja de dar igual, y no
+   por desconfianza: una cita borrada por error no avisa de nada, y la
+   que se da cuenta es la paciente que llega y no está agendada.
+
+   Quien no tiene `bajas.ejecutar` pide la baja: la fila le desaparece de
+   la pantalla —si siguiera viéndola pensaría que no se hizo y volvería a
+   apretar— y queda en la bandeja del administrador, que es quien va a
+   llamarlo para preguntarle qué pasó.
+
+   Nada se pierde en el camino: la baja es lógica y devolver es quitarle
+   la fecha. */
+
+/* ===== El repaso antes de salir a internet =========================
+
+   En la computadora del centro, con Laragon, varias cosas que afuera son
+   un agujero acá son lo normal: MySQL sin contraseña, HTTP sin candado.
+   Nada de eso avisa, porque en una red de casa no pasa nada; el día que
+   el panel atiende por internet, cada una es una puerta.
+
+   El veredicto lo da el SERVIDOR y no esta pantalla: si lo decidiera el
+   panel, bastaría con abrir la consola para que dijera que todo está
+   bien. Y lo que se muestra no es una lista de fallas sino lo que hay
+   que hacer con cada una: un «falta HTTPS» sin decir cómo se activa deja
+   a la persona buscando en Google el día que está apurada. */
+async function revisarSiEstaListo(){
+  const caja = document.getElementById('ci_listoResultado');
+  if(!caja) return;
+  if(STORAGE_MODE !== 'api'){
+    caja.innerHTML = `<p class="hint">Esto se revisa con la base de datos conectada.
+      Abre el panel desde Laragon (http://localhost/prototipodepacientes/).</p>`;
+    return;
+  }
+  caja.innerHTML = '<p class="hint">Revisando…</p>';
+  try{
+    const r = await fetch(`${API_URL}?accion=listo_para_internet`, {credentials:'same-origin'});
+    const j = await r.json();
+    if(!j.ok){ caja.innerHTML = `<p class="hint">${esc(j.error||'No se pudo revisar.')}</p>`; return; }
+
+    const listos = j.puntos.filter(p => p.bien).length;
+    /* Un punto sin resolver pesa distinto según dónde esté corriendo el
+       panel: en esta computadora, MySQL sin contraseña no es un problema,
+       y pintarlo en rojo acá enseña a ignorar los rojos. */
+    const cabecera = j.faltan === 0
+      ? `<div class="chip ok">Los ${j.puntos.length} puntos están resueltos</div>`
+      : (j.porInternet
+          ? `<div class="chip alert">Se está sirviendo por internet con ${j.faltan}
+              punto(s) sin resolver</div>`
+          : `<div class="chip warn">${listos} de ${j.puntos.length} ya están;
+              ${j.faltan} se resuelven en el servidor</div>`);
+
+    caja.innerHTML = cabecera
+      + `<p class="hint" style="margin:6px 0 8px">${j.porInternet
+          ? 'Este panel está respondiendo por internet.'
+          : 'Este panel está corriendo en la computadora del centro, así que lo que falta '
+            + 'no es urgente todavía: es la lista para el día de la mudanza.'}</p>`
+      + j.puntos.map(p => `<div class="card" style="margin:6px 0;padding:9px 11px;
+            border-left:3px solid var(--${p.bien ? 'ok' : (p.grave ? 'alert' : 'warn')})">
+          <div><b>${p.bien ? '✓' : '○'} ${esc(p.que)}</b></div>
+          ${p.bien ? '' : `<div class="hint" style="margin-top:3px">${esc(p.porque)}</div>`}
+          <div style="margin-top:4px;font-size:13px">${esc(p.como)}</div>
+        </div>`).join('');
+  }catch(e){
+    caja.innerHTML = '<p class="hint">No se pudo conectar con el servidor.</p>';
+  }
+}
+
+/* ¿Esta persona ve el dinero del centro?
+
+   Que no vea la PESTAÑA de pagos no alcanza. El servidor no le manda los
+   pagos —`Colecciones::PERMISOS` exige `pagos.ver`—, así que los cuadros
+   de dinero no le filtran nada... y ahí está el problema: le salían en
+   **cero**. «Este mes el centro va S/ 0 a favor» no es una fuga, es algo
+   peor: es falso. La psicóloga podía concluir que el centro no está
+   cobrando, cuando lo que pasa es que a ella no le mandan esos datos.
+
+   Un cuadro que no se puede llenar no se muestra vacío: se saca, y en su
+   lugar va lo que esa persona sí necesita. */
+function veoElDineroDelCentro(){ return puedo('pagos.ver'); }
+
+function puedoEjecutarBajas(){ return puedo('bajas.ejecutar'); }
+
+let bajasPendientes = [];
+
+/* Pide la baja de una fila. Devuelve true si el llamador NO debe seguir
+   con su borrado de siempre, porque ya quedó pedida.
+
+   Se usa así en cada botón de eliminar:
+       if(await pedirBajaSiHaceFalta('appointments', a.uid, rotulo)) return;
+   ...y debajo sigue el borrado normal, que es el camino del
+   administrador. */
+async function pedirBajaSiHaceFalta(coleccion, uid, rotulo){
+  if(puedoEjecutarBajas()) return false;   // el administrador borra directo
+
+  if(!uid){
+    alert('Esto todavía no está guardado en el servidor, así que no se puede '
+        + 'pedir su baja. Actualiza y vuelve a intentar.');
+    return true;
+  }
+
+  const motivo = prompt(`Vas a pedir que se dé de baja:\n\n${rotulo}\n\n`
+    + 'Escribe por qué. El administrador lo va a leer y te va a llamar '
+    + 'para confirmarlo.');
+  if(motivo === null) return true;         // se arrepintió: no se borra nada
+  if(String(motivo).trim().length < 4){
+    alert('Hace falta el motivo: el administrador lo lee antes de llamarte.');
+    return true;
+  }
+
+  try{
+    const r = await fetch(`${API_URL}?accion=solicitar_baja`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      credentials:'same-origin',
+      body: JSON.stringify({coleccion, uid, rotulo, motivo})
+    });
+    const j = await r.json();
+    if(!j.ok){ alert(j.error || 'No se pudo registrar la solicitud.'); return true; }
+    // Ya quedó fuera de las pantallas del lado del servidor: se vuelve a
+    // pedir todo para que esta también lo refleje, en vez de borrarlo a
+    // mano acá y arriesgar que las dos versiones no coincidan.
+    await refrescarTodo();
+    showToast('Pedido. El administrador lo va a revisar y te va a llamar.');
+  }catch(e){
+    alert('No se pudo conectar con el servidor. No se dio de baja nada.');
+  }
+  return true;
+}
+
+/* La bandeja del administrador, en Alertas.
+
+   Trae el teléfono de quien pidió cada baja, no solo su nombre: esto se
+   resuelve llamando al profesional, y tener que buscar su número en otra
+   pestaña es justo lo que hace que la bandeja no se use. */
+async function cargarBajasPendientes(){
+  if(STORAGE_MODE !== 'api' || !puedoEjecutarBajas()) { bajasPendientes = []; return; }
+  try{
+    const r = await fetch(`${API_URL}?accion=bajas_pendientes`, {credentials:'same-origin'});
+    const j = await r.json();
+    bajasPendientes = j.ok ? (j.solicitudes || []) : [];
+  }catch(e){ bajasPendientes = []; }
+}
+
+const ROTULO_DE_COLECCION = {
+  appointments: 'Atención',
+  payments:     'Pago',
+  expenses:     'Gasto',
+  talleres:     'Taller',
+};
+
+function avisoDeBajas(){
+  if(!bajasPendientes.length) return '';
+  return `<div class="card" style="border-left:4px solid var(--warn);margin-bottom:12px">
+    <b>${bajasPendientes.length} ${bajasPendientes.length===1
+        ? 'baja pedida, esperando tu decisión'
+        : 'bajas pedidas, esperando tu decisión'}</b>
+    <p class="hint" style="margin:4px 0 8px">Mientras no decidas, ya está fuera de las
+      pantallas pero <b>no se perdió</b>: puedes devolverla.</p>
+    ${bajasPendientes.map(s => `<div class="card" style="margin:8px 0;padding:10px">
+      <div><span class="chip">${esc(ROTULO_DE_COLECCION[s.coleccion] || s.coleccion)}</span>
+        <b>${esc(s.rotulo)}</b></div>
+      <div class="sub" style="margin-top:4px">Lo pidió <b>${esc(s.quien)}</b>
+        el ${esc(fmtFechaCorta(String(s.pedidaEn||'').slice(0,10)))}${
+          s.telefono ? ` · <a href="tel:${esc(s.telefono)}">${esc(s.telefono)}</a>` : ''}</div>
+      <div style="margin-top:6px;padding:6px 8px;background:var(--suave,#f4f7f8);border-radius:4px">
+        <span class="hint">Motivo:</span> ${esc(s.motivo || '—')}</div>
+      ${(() => {
+        /* waLink devuelve null si el teléfono está vacío o es demasiado
+           corto: un botón que lleva a "null" es peor que no tenerlo. */
+        const wa = waLink(s.telefono, `Hola ${nombreDePila(s.quien)}, vi que pediste `
+          + `dar de baja "${s.rotulo}". Cuéntame qué pasó antes de confirmarlo.`);
+        return wa ? `<div style="margin-top:6px">
+          <a class="btn small secondary" href="${esc(wa)}" target="_blank"
+             rel="noopener">💬 Preguntarle qué pasó</a></div>` : '';
+      })()}
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn small danger" onclick="resolverBaja('${esc(s.uid)}', true)">
+          Confirmar la baja</button>
+        <button class="btn small secondary" onclick="resolverBaja('${esc(s.uid)}', false)">
+          Devolverlo</button>
+      </div>
+    </div>`).join('')}
+  </div>`;
+}
+
+async function resolverBaja(uid, confirmar){
+  const s = bajasPendientes.find(x => x.uid === uid);
+  const que = s ? s.rotulo : 'esto';
+  if(confirmar && !confirm(`Confirmar la baja de:\n\n${que}\n\n`
+      + 'Queda fuera de las pantallas y de los reportes. Los datos siguen en la '
+      + 'base, pero el panel ya no los va a mostrar.')) return;
+
+  const nota = confirmar ? '' : (prompt('¿Por qué lo devuelves? (opcional, lo verá quien lo pidió)') || '');
+  try{
+    const r = await fetch(`${API_URL}?accion=resolver_baja`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      credentials:'same-origin',
+      body: JSON.stringify({uid, confirmar, nota})
+    });
+    const j = await r.json();
+    if(!j.ok){ alert(j.error || 'No se pudo resolver.'); return; }
+    await cargarBajasPendientes();
+    await refrescarTodo();
+    showToast(confirmar ? 'Baja confirmada.' : 'Devuelto: volvió a aparecer donde estaba.');
+  }catch(e){ alert('No se pudo conectar con el servidor.'); }
+}
+
 /* Los que hay que mirar hoy: vencidos primero, que son los que no
    deberían estar atendiendo. */
 function profesionalesPorVencer(){
   return (DB.professionals||[])
     .map(pr => ({pr, e: estadoDeHabilitacion(pr)}))
-    .filter(x => ['vencida','porVencer','no'].includes(x.e.clave))
-    .sort((a,b) => (a.e.dias ?? -9999) - (b.e.dias ?? -9999));
+    .filter(x => ['vencida','porVencer','no','sinFecha'].includes(x.e.clave))
+    // Sin fecha va al final: hay que ponerla, pero no es lo mismo que
+    // una vencida. El orden es vencidas primero, que son las que no
+    // deberían estar atendiendo hoy.
+    .sort((a,b) => (a.e.dias ?? 99999) - (b.e.dias ?? 99999));
 }
 
 /* El aviso del panel. No se esconde detrás de un botón: alguien
@@ -3242,18 +3496,34 @@ function profesionalesPorVencer(){
 function avisoDeHabilitacion(){
   const lista = profesionalesPorVencer();
   if(!lista.length) return '';
-  const graves = lista.filter(x => x.e.clave !== 'porVencer').length;
+  // Sin fecha no es grave, es un dato que falta: si contara como grave,
+  // el aviso saldría en rojo diciendo «sin habilitación vigente» de
+  // alguien que sí la tiene, y un aviso que exagera se aprende a
+  // ignorar.
+  const faltanFechas = lista.filter(x => x.e.clave === 'sinFecha').length;
+  const graves = lista.filter(x => x.e.clave !== 'porVencer'
+                                && x.e.clave !== 'sinFecha').length;
   return `<div class="card" style="border-left:4px solid var(--${graves?'alert':'warn'});margin-bottom:12px">
     <b>${graves
       ? `${graves} profesional(es) sin habilitación vigente`
-      : 'Colegiatura por vencer'}</b>
+      : (faltanFechas && faltanFechas === lista.length
+          ? 'Falta saber hasta cuándo vale la colegiatura'
+          : 'Colegiatura por vencer')}</b>
     <p class="hint" style="margin:4px 0 8px">Un informe firmado por quien no estaba
-      habilitado ese día es un informe impugnable.</p>
+      habilitado ese día es un informe impugnable, y eso se descubre cuando ya se
+      entregó, con el membrete y la firma encima.</p>
     ${lista.map(({pr, e}) => `<div style="margin:6px 0">
       <b>${esc(pr.name||'')}</b> ${chipDeHabilitacion(pr)}
       ${pr.colegiatura? `<span class="sub">C.Ps.P. ${esc(pr.colegiatura)}</span>`:''}
       <button class="btn small secondary" style="margin-left:6px"
-        onclick="editProfessional('${pr.id}')">Actualizar</button>
+        onclick="goEditPerson('profesionales','editProf','${pr.id}')">Actualizar</button>
+      ${e.clave === 'sinFecha' ? `<div class="hint" style="margin:4px 0 0 2px">
+        Está marcada habilitada a mano, y un sí/no que alguien tiene que acordarse
+        de cambiar no avisa de nada: el día que vence sigue diciendo que sí.
+        Pon la fecha de vencimiento y el sistema avisa ${DIAS_AVISO_COLEGIATURA}
+        días antes, solo.
+        <a href="https://www.cpsp.org.pe/" target="_blank" rel="noopener">Consultar
+          en el Colegio de Psicólogos</a>.</div>` : ''}
     </div>`).join('')}
   </div>`;
 }
@@ -4720,7 +4990,7 @@ function viewResumen(){
      texto:`le debes ${fmtMoney(deudaProfesionales)} a tus profesionales`},
     {n: informesPendientes, urge:false, tab:'informes',
      texto:`informe(s) pendientes de entregar`},
-  ].filter(x=>x.n>0);
+  ].filter(x => x.n > 0 && puedo(PERMISO_DE_PESTANA[x.tab] ?? null));
 
   // La frase de arriba: en una línea, cómo está el negocio hoy.
   const ahora = new Date();
@@ -4734,9 +5004,21 @@ function viewResumen(){
     : (proxima
         ? `Tu próxima cita es a las <b>${proxima.time}</b> con <b>${findName(DB.patients, proxima.patientId)}</b>.`
         : `Hoy tuviste <b>${citasHoy.length} cita(s)</b>. No queda ninguna por delante.`);
-  const estadoMes = margen >= 0
-    ? `Este mes el centro va <b>${fmtMoney(margen)} a favor</b>.`
-    : `Este mes al centro le faltan <b>${fmtMoney(-margen)}</b> para cubrir sus gastos.`;
+  // A quien no ve el dinero del centro se le dice lo que SI le sirve de
+  // su mes: cuantas atenciones lleva. Dejar la frase del margen en cero
+  // seria decirle que el centro no ingreso nada.
+  const estadoMes = !veoElDineroDelCentro()
+    ? (() => {
+        const mes = todayISO().slice(0, 7);
+        const mias = (DB.appointments || []).filter(a =>
+          String(a.date || '').startsWith(mes) && a.status === 'Completada').length;
+        return mias
+          ? `Este mes llevas <b>${mias} atención(es)</b> registrada(s).`
+          : 'Este mes todavía no tienes atenciones completadas.';
+      })()
+    : (margen >= 0
+        ? `Este mes el centro va <b>${fmtMoney(margen)} a favor</b>.`
+        : `Este mes al centro le faltan <b>${fmtMoney(-margen)}</b> para cubrir sus gastos.`);
 
   const filaAgenda = a => {
     const inicio = new Date(`${a.date}T${a.time||'00:00'}:00`);
@@ -4791,9 +5073,18 @@ function viewResumen(){
 
     <div class="kpi-grid">
       <div class="kpi"><div class="num">${citasHoy.length}</div><div class="label">Citas hoy</div></div>
+      ${!veoElDineroDelCentro() ? `
+      <div class="kpi"><div class="num">${(DB.appointments||[]).filter(a =>
+          String(a.date||'').startsWith(todayISO().slice(0,7))
+          && a.status === 'Completada').length}</div>
+        <div class="label">Atenciones este mes</div></div>
+      <div class="kpi"><div class="num">${(DB.patients||[]).filter(p=>p.active!==false).length}</div>
+        <div class="label">Pacientes activos</div></div>
+      <div class="kpi ${informesPendientes?'warn':'ok'}"><div class="num">${informesPendientes}</div>
+        <div class="label">Informes pendientes</div></div>` : `
       <div class="kpi ${pagosPendientes.length?'alert':'ok'}"><div class="num">${fmtMoney(porCobrar)}</div><div class="label">Por cobrar a pacientes</div></div>
       <div class="kpi ${deudaProfesionales>0?'alert':'ok'}"><div class="num">${fmtMoney(deudaProfesionales)}</div><div class="label">Le debes a profesionales</div></div>
-      <div class="kpi ${margen>=0?'ok':'alert'}"><div class="num">${fmtMoney(margen)}</div><div class="label">Margen del mes (lo que queda al centro)</div></div>
+      <div class="kpi ${margen>=0?'ok':'alert'}"><div class="num">${fmtMoney(margen)}</div><div class="label">Margen del mes (lo que queda al centro)</div></div>`}
     </div>
 
     <div class="row">
@@ -4819,6 +5110,7 @@ function viewResumen(){
         ${cumpleProx.map(c=>`<tr><td>${c.name}</td><td>${c.tipo}</td><td>${fmtBirthday(c.bday)}</td><td>${c.dias===0?'Hoy':c.dias+' días'}</td></tr>`).join('')}
         </table></div>` : `<div class="empty">Sin cumpleaños ni fechas próximas registradas.</div>`}
       </div>
+      ${!veoElDineroDelCentro() ? '' : `
       <div class="col card">
         <h3 style="margin-top:0">Finanzas del mes (lo que realmente ingresa al centro)</h3>
         <table>
@@ -4831,7 +5123,7 @@ function viewResumen(){
           <tr><td><b>Margen neto</b></td><td style="text-align:right"><b style="color:${margen>=0?'var(--ok)':'var(--alert)'}">${fmtMoney(margen)}</b></td></tr>
         </table>
         <p class="hint">Este total NO incluye el dinero que el paciente paga directamente al profesional — solo lo que corresponde al centro. Detalle por profesional en la pestaña Finanzas.</p>
-      </div>
+      </div>`}
     </div>
   `;
 }
@@ -4845,7 +5137,7 @@ function viewPacientes(){
   const filteredPatients = ordenarPacientes(
     filterByActive(DB.patients, 'pacientes')
       .filter(p => pacienteCoincide(p, filtroDeLista.pacientes)));
-  const rows = filteredPatients.map(p=>{
+  const filaDePaciente = p=>{
     // El avance se mira sobre el paquete entero: si lo comparten dos, las
     // sesiones de los dos descuentan de la misma bolsa.
     const paq = p.billingType==='Individual' ? null : paqueteDe(p);
@@ -4866,11 +5158,12 @@ function viewPacientes(){
       ? `<span class="nom corto" title="${g0? g0.name : ''}">${g0? g0.name : '—'}</span>${gs.length>1? ` <span class="chip neutral">+${gs.length-1}</span>`:''}
          <span class="sub">${g0? (g0.relationship||'apoderado') : 'apoderado'}${(g0&&g0.phone)? ' · '+g0.phone : ''}</span>`
       : `${p.phone||'—'}`;
+    // El número no se parte: medio teléfono no sirve para llamar.
     return `<tr style="${p.active===false?'opacity:0.55':''}">
       <td><span class="nom" title="${p.name}"><b>${p.name}</b></span>
         ${p.isMinor?' <span class="chip warn">Menor</span>':''}${p.active===false?' <span class="chip neutral">Inhabilitado</span>':''}
         <span class="sub">${tipoPacienteChip(p)} · DNI ${p.dni||'—'}</span></td>
-      <td>${contacto}</td>
+      <td style="white-space:nowrap">${contacto}</td>
       <td style="white-space:nowrap">${p.type||'—'} · ${p.modality||'—'}
         ${companions.length? `<span class="sub">+ ${companions.length} persona(s)</span>`:''}
         ${p.modality==='Domicilio'&&p.defaultAddress?`<span class="sub">📍 ${p.defaultAddress}</span>`:''}
@@ -4902,7 +5195,11 @@ function viewPacientes(){
           <span class="sub">${esc(n.fecha)}</span>`;
       })()}</td>
       <td>${p.birthday? fmtBirthday(p.birthday):'—'}</td>
-      <td>
+      <td style="min-width:220px">
+        <!-- Ocho botones en una sola línea estiran la tabla hasta dejar
+             el teléfono cortado detrás de ellos. Envueltos ocupan tres
+             líneas y el resto de columnas recupera su ancho. -->
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
         <button class="btn small secondary" onclick="openHistoria('${p.id}')">Historia clínica</button>
         <button class="btn small secondary" onclick="menuDocumentos('${p.id}')"
           title="Constancias e informes con el membrete del centro">📄 Documentos</button>
@@ -4914,9 +5211,40 @@ function viewPacientes(){
         <button class="btn small secondary" onclick="editPatient('${p.id}')">Editar</button>
         <button class="btn small secondary" onclick="toggleActive('patients','${p.id}')">${p.active===false?'Habilitar':'Inhabilitar'}</button>
         <button class="btn small danger" onclick="deletePatient('${p.id}')">Eliminar</button>
+        </div>
       </td>
     </tr>`;
-  }).join('');
+  };
+
+  /* Separados por edad.
+
+     Un niño y un adulto no se atienden igual, no se les escribe igual
+     y al niño hay que avisarle al apoderado. Mezclados en una lista
+     alfabética, saber cuántos menores hay obliga a recorrerla entera
+     contando los chips «Menor».
+
+     Se separa solo cuando hay de los dos: con una lista de puros
+     adultos, un encabezado que diga «Adultos» encima y otro vacío
+     debajo es ruido. */
+  const menores = filteredPatients.filter(p => p.isMinor);
+  const adultos = filteredPatients.filter(p => !p.isMinor);
+  const hayDeLosDos = menores.length > 0 && adultos.length > 0;
+
+  const cabecera = `<tr><th>Paciente</th><th>Contacto</th><th>Atención</th>
+    <th>Profesional</th><th>Paquete</th><th>Pago</th><th>Informe</th>
+    <th>Última novedad</th><th>Cumple</th><th></th></tr>`;
+
+  const grupo = (titulo, lista, nota) => !lista.length ? '' : `
+    <h3 style="margin:18px 0 6px">${titulo}
+      <span class="hint" style="font-weight:400">— ${lista.length}</span></h3>
+    ${nota ? `<p class="hint" style="margin:0 0 6px">${nota}</p>` : ''}
+    <div class="tablewrap" style="margin-bottom:10px">
+      <table>${cabecera}${lista.map(filaDePaciente).join('')}</table></div>`;
+
+  // Con los dos grupos a la vista, la tabla única sobra: no se genera,
+  // y su contenedor queda oculto. Armarla igual sería dibujar la lista
+  // entera dos veces para esconder una.
+  const rows = hayDeLosDos ? '' : filteredPatients.map(filaDePaciente).join('');
 
   return `
     <div class="sectiontitle"><h2>Pacientes (${filteredPatients.length}${filteredPatients.length!==DB.patients.length? ` de ${DB.patients.length}`:''})
@@ -4965,6 +5293,13 @@ function viewPacientes(){
         </div>
         <div class="field"><label>Modalidad</label>
           <select id="pf_modality" onchange="toggleModalityDefaultFields()"><option>Presencial</option><option>Virtual</option><option>Domicilio</option><option>Colegio</option></select>
+        </div>
+        <div class="field"><label>¿Desde dónde se atiende?</label>
+          <select id="pf_zona">
+            ${ZONAS_HORARIAS.map(z=>`<option value="${z.z}">${esc(z.etiqueta)}</option>`).join('')}
+          </select>
+          <p class="hint" style="margin-top:3px">Solo para quien se conecta desde otro país:
+            al agendar se verá a qué hora le toca <b>en su reloj</b>.</p>
         </div>
         <div class="field"><label>Profesional asignado</label>
           <select id="pf_prof"><option value="">— sin asignar —</option>${DB.professionals.filter(pr=>pr.active!==false || (editingPatientId && (DB.patients.find(p=>p.id===editingPatientId)||{}).professionalId===pr.id)).map(pr=>`<option value="${pr.id}">${pr.name}</option>`).join('')}</select>
@@ -5123,8 +5458,12 @@ function viewPacientes(){
       <button class="btn" onclick="savePatient()">Guardar paciente</button>
       <button class="btn secondary" onclick="toggleForm('patientForm')">Cancelar</button>
     </div>
-    <div class="tablewrap">
-      ${rows? `<table><tr><th>Paciente</th><th>Contacto</th><th>Atención</th><th>Profesional</th><th>Paquete</th><th>Pago</th><th>Informe</th><th>Última novedad</th><th>Cumple</th><th></th></tr>${rows}</table>`
+    ${hayDeLosDos ? `
+      ${grupo('Niños y adolescentes', menores,
+          'A ellos se les avisa al apoderado, y su hoja de evaluación sale de la fecha de nacimiento.')}
+      ${grupo('Adultos', adultos, '')}` : ''}
+    <div class="tablewrap" style="display:${hayDeLosDos ? 'none' : 'block'}">
+      ${rows? `<table>${cabecera}${rows}</table>`
       : (!DB.patients.length
           ? `<div class="empty">Aún no hay pacientes registrados. Agrega el primero con el botón de arriba.</div>`
           : (filtroDeLista.pacientes||'').trim()
@@ -5785,6 +6124,8 @@ function editPatient(id){
   }
   selTipo.value = p.type||'Individual';
   document.getElementById('pf_modality').value = p.modality||'Presencial';
+  const zel = document.getElementById('pf_zona');
+  if(zel) zel.value = p.zonaHoraria || '';
   document.getElementById('pf_prof').value = p.professionalId||'';
   document.getElementById('pf_billingType').value = p.billingType||'Paquete';
   document.getElementById('pf_total').value = p.packageTotal||0;
@@ -5907,6 +6248,7 @@ async function savePatient(){
     email: document.getElementById('pf_email').value.trim(),
     type: document.getElementById('pf_type').value,
     modality: document.getElementById('pf_modality').value,
+    zonaHoraria: (document.getElementById('pf_zona')||{}).value || '',
     professionalId: document.getElementById('pf_prof').value,
     billingType: document.getElementById('pf_billingType').value,
     // Si consume del paquete de otro, las sesiones y el precio son del
@@ -9742,14 +10084,158 @@ function mostrarAvanceDelPaquete(){
         : `<br>Le quedarían ${total - numero} después de esta.`)
     + `</p>`;
 }
+/* ===== El paciente que se atiende desde otro país ===================
+
+   La agenda del centro está en hora de Lima y así tiene que seguir: el
+   consultorio, la psicóloga y el resto de las citas viven en esa hora.
+   Pero el paciente que está afuera recibe «su cita es a las 19:00» y lo
+   lee en SU reloj. El error no se descubre hasta que uno se conecta y el
+   otro no está.
+
+   La cuenta de cabeza falla más de lo que parece. De un paciente en
+   Rusia se dijo «unas 6 horas» y son **8**. Y España son 6 en invierno y
+   7 en verano, porque allá cambian la hora y en Perú no. Por eso se
+   guarda la ZONA y no un número: la zona sabe de esos cambios. */
+
+/* Los sitios desde donde se atiende gente del centro. No son las 418
+   zonas que conoce el navegador: una lista de 418 no se elige, se sufre.
+   Si hace falta otra, se agrega aquí. */
+const ZONAS_HORARIAS = [
+  {z:'',                              etiqueta:'Perú (Lima) — la hora del centro'},
+  {z:'America/New_York',              etiqueta:'EE. UU. — Nueva York, Miami (Este)'},
+  {z:'America/Chicago',               etiqueta:'EE. UU. — Chicago, Houston (Centro)'},
+  {z:'America/Denver',                etiqueta:'EE. UU. — Denver (Montaña)'},
+  {z:'America/Los_Angeles',           etiqueta:'EE. UU. — Los Ángeles (Pacífico)'},
+  {z:'America/Toronto',               etiqueta:'Canadá — Toronto, Montreal'},
+  {z:'America/Mexico_City',           etiqueta:'México — Ciudad de México'},
+  {z:'America/Santiago',              etiqueta:'Chile — Santiago'},
+  {z:'America/Argentina/Buenos_Aires',etiqueta:'Argentina — Buenos Aires'},
+  {z:'America/Sao_Paulo',             etiqueta:'Brasil — São Paulo'},
+  {z:'America/Bogota',                etiqueta:'Colombia — Bogotá'},
+  {z:'America/Guayaquil',             etiqueta:'Ecuador — Quito'},
+  {z:'America/La_Paz',                etiqueta:'Bolivia — La Paz'},
+  {z:'Europe/Madrid',                 etiqueta:'España — Madrid, Barcelona'},
+  {z:'Europe/Rome',                   etiqueta:'Italia — Roma, Milán'},
+  {z:'Europe/Paris',                  etiqueta:'Francia — París'},
+  {z:'Europe/Berlin',                 etiqueta:'Alemania — Berlín'},
+  {z:'Europe/London',                 etiqueta:'Reino Unido — Londres'},
+  {z:'Europe/Moscow',                 etiqueta:'Rusia — Moscú, San Petersburgo'},
+  {z:'Asia/Yekaterinburg',            etiqueta:'Rusia — Ekaterimburgo'},
+  {z:'Asia/Novosibirsk',              etiqueta:'Rusia — Novosibirsk'},
+  {z:'Asia/Vladivostok',              etiqueta:'Rusia — Vladivostok'},
+  {z:'Asia/Tokyo',                    etiqueta:'Japón — Tokio'},
+  {z:'Asia/Shanghai',                 etiqueta:'China — Pekín, Shanghái'},
+  {z:'Australia/Sydney',              etiqueta:'Australia — Sídney'},
+];
+
+function etiquetaDeZona(z){
+  const f = ZONAS_HORARIAS.find(x => x.z === String(z || ''));
+  return f ? f.etiqueta : (z || 'Perú (Lima)');
+}
+
+/* El instante exacto de una cita. Lima es UTC-5 todo el año —Perú no
+   cambia la hora—, así que la cuenta es directa y no necesita librería. */
+function instanteDeCita(fechaISO, hora){
+  const t = trozosDeFecha(fechaISO);
+  if(!t) return null;
+  const [hh, mm] = String(hora || '00:00').split(':').map(Number);
+  return new Date(Date.UTC(t.a, t.m - 1, t.d, (hh || 0) + 5, mm || 0));
+}
+
+/* Esa misma cita, en el reloj del paciente. */
+function horaEnSuPais(fechaISO, hora, zona){
+  if(!zona) return null;
+  const i = instanteDeCita(fechaISO, hora);
+  if(!i) return null;
+  try{
+    return new Intl.DateTimeFormat('es-PE', {
+      timeZone: zona, weekday:'long', day:'2-digit', month:'long',
+      hour:'2-digit', minute:'2-digit', hour12:false
+    }).format(i)
+      // «miércoles, 11 de noviembre, 03:00» no se dice así. Se quita la
+      // coma del día de la semana y la última pasa a ser «a las».
+      .replace(',', '')
+      .replace(/,([^,]*)$/, ' a las$1');
+  }catch(e){ return null; }
+}
+
+/* Solo la hora, para los sitios donde no cabe la fecha entera. */
+function soloHoraEnSuPais(fechaISO, hora, zona){
+  if(!zona) return null;
+  const i = instanteDeCita(fechaISO, hora);
+  if(!i) return null;
+  try{
+    return new Intl.DateTimeFormat('es-PE', {
+      timeZone: zona, hour:'2-digit', minute:'2-digit', hour12:false
+    }).format(i);
+  }catch(e){ return null; }
+}
+
+/* Cuántas horas de diferencia hay ESE DÍA. Se calcula sobre la fecha de
+   la cita y no en general, porque el país del paciente puede haber
+   cambiado la hora entre una sesión y la siguiente. */
+function diferenciaHoraria(fechaISO, zona){
+  if(!zona) return 0;
+  const i = instanteDeCita(fechaISO, '12:00');
+  if(!i) return 0;
+  try{
+    // Se compara con la FECHA incluida, no solo con la hora. Mirando
+    // solo el reloj, Tokio —que está a 14 horas de Lima— salía a −10:
+    // el mismo número que si estuviera al otro lado. Con el día de por
+    // medio, +14 y −10 dejan de confundirse.
+    const p = new Intl.DateTimeFormat('en-US', {timeZone: zona, hour12:false,
+      year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit'}).formatToParts(i);
+    const v = t => Number((p.find(x => x.type === t) || {}).value);
+    // 24 es medianoche del día siguiente según el formateador.
+    const hora = v('hour') % 24;
+    const comoSiFueraUTC = Date.UTC(v('year'), v('month') - 1, v('day'), hora, v('minute'));
+    // Eso da el desfase de esa zona contra UTC. Lo que se quiere es
+    // contra LIMA, que está en UTC−5 todo el año: por eso el +5.
+    const contraUTC = (comoSiFueraUTC - i.getTime()) / 3600000;
+    return Math.round((contraUTC + 5) * 10) / 10;
+  }catch(e){ return 0; }
+}
+
+function textoDeDiferencia(dif){
+  if(!dif) return 'la misma hora que en Perú';
+  const h = Math.abs(dif);
+  const horas = Number.isInteger(h) ? `${h} hora${h === 1 ? '' : 's'}`
+                                    : `${String(h).replace('.', ',')} horas`;
+  return dif > 0 ? `${horas} más que en Perú` : `${horas} menos que en Perú`;
+}
+
+/* El aviso que se ve al agendar: las dos horas, una debajo de la otra.
+   Decir solo la diferencia obliga a hacer la cuenta, y la cuenta es
+   justo lo que sale mal. */
+function avisoDeHoraDelPaciente(paciente, fechaISO, hora){
+  const z = paciente && paciente.zonaHoraria;
+  if(!z || !fechaISO || !hora) return '';
+  const allá = horaEnSuPais(fechaISO, hora, z);
+  if(!allá) return '';
+  const dif = diferenciaHoraria(fechaISO, z);
+  return `<div class="card" style="margin-top:8px;border-left:4px solid var(--accent)">
+      <b>${esc(paciente.name)} está en ${esc(etiquetaDeZona(z).split('—')[0].trim())}</b>
+      <div style="margin-top:4px">Acá son las <b>${esc(hora)}</b> del ${esc(fmtFechaCorta(fechaISO))}.</div>
+      <div>Para ${esc(nombreDePila(paciente.name))} es el <b>${esc(allá)}</b>.</div>
+      <p class="hint" style="margin:4px 0 0">${esc(textoDeDiferencia(dif))}.
+        Dile la hora de allá, no la de acá.</p>
+    </div>`;
+}
+
 function checkProfAvailabilityHint(){
   const hintEl = document.getElementById('af_availabilityHint');
   if(!hintEl) return;
   const profId = document.getElementById('af_prof').value;
   const date = document.getElementById('af_date').value;
   const time = document.getElementById('af_time').value;
+  // Si el paciente está afuera, su hora va primero: es la que hay que
+  // decirle, y la que se escribe mal cuando se calcula de cabeza.
+  const pacCita = DB.patients.find(p => p.id ===
+    ((document.getElementById('af_patient')||{}).value || ''));
+  const avisoHora = avisoDeHoraDelPaciente(pacCita, date, time);
   const pr = DB.professionals.find(p=>p.id===profId);
-  let html = '';
+  let html = avisoHora;
   if(pr && date){
     const sched = getDayScheduleFor(pr, date);
     if(sched.unconfigured){
@@ -9797,6 +10283,13 @@ function exportAppointmentsCSV(){
   downloadCSV('citas.csv', toCSV(headers, rows));
 }
 async function deleteAppt(id){
+  const aBaja = DB.appointments.find(a=>a.id===id);
+  // Quien no puede ejecutar bajas la pide: el rotulo dice de quien era
+  // la cita y cuando, porque el administrador va a resolverla por
+  // telefono y «una cita» no se puede conversar.
+  if(aBaja && await pedirBajaSiHaceFalta('appointments', id,
+      `Atención de ${(DB.patients.find(p=>p.id===aBaja.patientId)||{}).name||'un paciente'} el ${fmtFechaCorta(aBaja.date)}`
+      + ` a las ${aBaja.time||''}`)) return;
   if(!confirm('¿Eliminar esta cita?')) return;
   DB.appointments = DB.appointments.filter(a=>a.id!==id);
   await setColl('appointments', DB.appointments);
@@ -13973,6 +14466,10 @@ async function savePayment(){
   setTimeout(()=>ofrecerAgendarSiguiente(patientId), 400);
 }
 async function deletePayment(id){
+  const pBaja = DB.payments.find(p=>p.id===id);
+  if(pBaja && await pedirBajaSiHaceFalta('payments', id,
+      `Pago de ${fmtMoney(pBaja.amount)} del ${fmtFechaCorta(pBaja.date)}`
+      + (pBaja.patientId ? ` — ${(DB.patients.find(p=>p.id===pBaja.patientId)||{}).name||'un paciente'}` : ''))) return;
   if(!confirm('¿Eliminar este pago?')) return;
   const pm = DB.payments.find(p=>p.id===id);
   DB.payments = DB.payments.filter(p=>p.id!==id);
@@ -15191,6 +15688,9 @@ function editExpense(id){
   toggleVencimientoGasto();
 }
 async function deleteExpense(id){
+  const gBaja = DB.expenses.find(e=>e.id===id);
+  if(gBaja && await pedirBajaSiHaceFalta('expenses', id,
+      `Gasto «${gBaja.name||''}» de ${fmtMoney(gBaja.amount)}`)) return;
   if(!confirm('¿Eliminar este gasto?')) return;
   DB.expenses = DB.expenses.filter(e=>e.id!==id);
   await setColl('expenses', DB.expenses);
@@ -15312,6 +15812,101 @@ async function deleteCalEvent(id){
 }
 
 /* ===================== ALERTAS ===================== */
+/* ===== El aviso de lo que falta registrar ===========================
+
+   Una atención sin nota no se nota: el paciente vino, pagó, se fue, y
+   la agenda la muestra como completada. Lo único que falta es lo que
+   pasó dentro. Sin un aviso que lo diga, eso se acumula en silencio
+   —había setenta y nueve— y cuando alguien lo descubre ya no se puede
+   reconstruir de memoria.
+
+   El conteo lo da el servidor: el panel solo tiene cargada la historia
+   que está abierta, y las que faltan son justamente las que nadie abre. */
+
+let pendientesDeHistoria = null;   // null = todavía no se preguntó
+
+async function cargarPendientesDeHistoria(){
+  if(STORAGE_MODE !== 'api'){ pendientesDeHistoria = []; return; }
+  try{
+    const r = await fetch(`${API_URL}?accion=pendientes_historia`, {credentials:'same-origin'});
+    const j = await r.json();
+    pendientesDeHistoria = (j && j.ok && Array.isArray(j.pacientes)) ? j.pacientes : [];
+  }catch(e){ pendientesDeHistoria = []; }
+}
+
+/* El bloque para Alertas. Mientras no haya respuesta no dice nada: un
+   «0 pendientes» antes de preguntar sería mentira. */
+function bloqueDeAtencionesSinRegistrar(){
+  if(pendientesDeHistoria === null){
+    cargarPendientesDeHistoria().then(()=>{ if(currentTab==='alertas') renderPanel(); });
+    // La bandeja de bajas se pide igual que los pendientes de historia:
+    // el panel no puede saber que alguien pidio una baja desde otra
+    // pantalla, y el administrador tiene que verla sin recargar.
+    cargarBajasPendientes().then(()=>{ if(currentTab==='alertas') renderPanel(); });
+    return '';
+  }
+  if(!pendientesDeHistoria.length) return '';
+
+  const total = pendientesDeHistoria.reduce((s,x)=>s+x.sinNota, 0);
+  const filas = pendientesDeHistoria.map(x=>{
+    const dias = x.masAntigua ? Math.abs(diasHasta(x.masAntigua)) : 0;
+    return `<tr>
+      <td><span class="nom" title="${esc(x.nombre)}">${esc(x.nombre)}</span></td>
+      <td style="text-align:right"><b style="color:var(--alert)">${x.sinNota}</b>
+        <span class="sub">de ${x.atenciones}</span></td>
+      <td>${x.masAntigua
+        ? `${esc(fmtFechaCorta(x.masAntigua))} <span class="sub">hace ${dias} día(s)</span>`
+        : '—'}</td>
+      <td><button class="btn small" onclick="irAHistoriaPorUid('${x.paciente}')">
+        Abrir su historia</button></td>
+    </tr>`;
+  }).join('');
+
+  return `
+    <h3 style="margin-top:26px">Atenciones sin registrar en la historia clínica
+      <span class="hint" style="font-weight:400">— ${total} en total</span></h3>
+    <p class="hint">El paciente vino y la sesión figura completada, pero no hay nota de lo que
+      pasó dentro. Una atención sin registro no se puede acreditar ante nadie, y pasado un
+      tiempo ya no se reconstruye de memoria. <b>Empieza por las más recientes.</b></p>
+    <div class="tablewrap" style="margin-bottom:18px"><table>
+      <tr><th>Paciente</th><th style="text-align:right">Sin nota</th>
+          <th>La más antigua</th><th></th></tr>
+      ${filas}
+    </table></div>`;
+}
+
+/* Abre la historia de un paciente a partir del identificador que manda
+   el servidor. */
+function irAHistoriaPorUid(uid){
+  const p = (DB.patients || []).find(x => x.id === uid);
+  if(!p){ alert('No encuentro a ese paciente en la lista cargada.'); return; }
+  openHistoria(p.id);
+}
+
+/* ===== Las fichas a medio llenar ================================== */
+
+function bloqueDeFichasIncompletas(){
+  const faltan = fichasIncompletas();
+  if(!faltan.length) return '';
+  const filas = faltan.map(({p, falta}) => `<tr>
+    <td><span class="nom" title="${esc(p.name)}">${esc(p.name)}</span></td>
+    <td>${falta.map(c=>`<span class="chip warn">${esc(c.etiqueta)}</span>`).join(' ')}</td>
+    <td class="hint">${esc(falta[0].porque)}</td>
+    <td><button class="btn small secondary" onclick="editPatient('${p.id}')">Completar</button></td>
+  </tr>`).join('');
+
+  return `
+    <h3 style="margin-top:26px">Fichas a medio llenar
+      <span class="hint" style="font-weight:400">— ${faltan.length} paciente(s)</span></h3>
+    <p class="hint">No es papeleo: sin fecha de nacimiento el sistema no sabe qué hoja de
+      evaluación le toca a un niño, sin teléfono no se le puede recordar la cita, y sin
+      documento no se puede emitir una constancia a su nombre.</p>
+    <div class="tablewrap" style="margin-bottom:18px"><table>
+      <tr><th>Paciente</th><th>Le falta</th><th>Por qué importa</th><th></th></tr>
+      ${filas}
+    </table></div>`;
+}
+
 function viewAlertas(){
   const today = todayISO();
   // 1) Citas próximas (2 días) sin recordatorio
@@ -15433,8 +16028,11 @@ function viewAlertas(){
 
   return `
     <div class="sectiontitle"><h2>Alertas y avisos</h2></div>
+    ${avisoDeBajas()}
     ${avisoDeHabilitacion()}
     ${avisoDeCopias()}
+    ${bloqueDeAtencionesSinRegistrar()}
+    ${bloqueDeFichasIncompletas()}
     ${bloqueAvanceDePaquetes()}
     <p class="hint">Estos botones abren WhatsApp o tu correo con el mensaje ya redactado — solo confirmas el envío. No hay envío 100% automático sin intervención humana porque este panel no tiene un servidor propio de mensajería; esta es la forma más práctica de lograrlo sin contratar un servicio externo de pago. <b>El número/correo al que se enviará aparece escrito en el propio botón</b> — verifícalo antes de hacer clic; si dice "Tel. inválido" o no aparece botón, revisa el dato en la ficha del paciente o profesional.</p>
 
@@ -17334,6 +17932,7 @@ function documentoHTML(tipo, paraImpresion, sinMembrete){
     : tipo === 'constancia_practicas'   ? cuerpoConstanciaPracticas()
     : tipo === 'entrega_documento'      ? cuerpoEntregaDocumento(pac)
     : tipo === 'ficha_seguimiento'      ? cuerpoFichaSeguimiento(pac)
+    : tipo === 'hoja_firmas'            ? cuerpoHojaFirmas(pac, docDatos)
     : '';
 
   return `
@@ -17453,6 +18052,34 @@ function cuerpoInformeClinico(pac){
    filas y el cierre dice "/ 6". La hoja de papel decía diez siempre,
    porque un papel no sabe cuántas sesiones compró nadie.               */
 Object.assign(DOCUMENTOS_OFICIALES, {
+  /* La hoja de firmas en blanco.
+
+     En el papel esta hoja existe porque en una cara caben diez filas y
+     punto. El documento digital no tiene ese límite —la ficha crece
+     sola hasta las sesiones que haga falta—, así que esto NO es para
+     continuar el registro: es para llevar a la sesión unas filas
+     vacías donde el paciente firme de puño y letra, con el membrete y
+     su nombre ya puestos. La constancia de lo atendido sigue siendo la
+     ficha; esto es el papel donde se recoge la firma. */
+  hoja_firmas: {
+    titulo: 'Hoja de firmas (filas en blanco)',
+    nombre: 'CONTROL DE SESIONES · HOJA COMPLEMENTARIA',
+    para: 'Filas vacías para que el paciente firme en la sesión, con el '
+        + 'membrete y sus datos ya puestos. La ficha de seguimiento sigue '
+        + 'siendo el registro; esto es solo el papel de las firmas.',
+    numerado: true,
+    firmaPropia: true,
+    campos: [
+      {id:'hf_hoja', etiqueta:'N.° de hoja', tipo:'texto', valor:'2',
+       ayuda:'La ficha de seguimiento es la hoja 1.'},
+      {id:'hf_filas', etiqueta:'¿Cuántas filas en blanco?', tipo:'select',
+       opciones:['10','15','20','25'], valor:'20',
+       ayuda:'Veinte es lo que entra cómodo en una cara.'},
+      {id:'hf_desde', etiqueta:'Empezar a numerar desde', tipo:'texto', valor:'11',
+       ayuda:'Para que siga la cuenta de la ficha y no vuelva a empezar en 1.'},
+    ],
+  },
+
   ficha_seguimiento: {
     titulo: 'Ficha de control y seguimiento terapéutico',
     nombre: 'CONTROL Y SEGUIMIENTO TERAPÉUTICO',
@@ -17486,6 +18113,59 @@ Object.assign(DOCUMENTOS_OFICIALES, {
     ],
   },
 });
+
+/* El cuerpo de la hoja de firmas: membrete, a quién pertenece, y las
+   filas vacías numeradas desde donde corresponda. */
+function cuerpoHojaFirmas(pac, g){
+  const cuantas = Math.min(40, Math.max(1, Number(g.hf_filas) || 20));
+  const desde   = Math.max(1, Number(g.hf_desde) || 1);
+  const q       = paqueteDeLaFicha(pac);
+  // El profesional sale de los datos del documento, igual que en la
+  // ficha: es el que se eligió al generarlo.
+  const prof    = (g && g._profesional) || {};
+
+  const celda = (extra) => `border:1px solid ${MARCA_DOC.borde};padding:5pt 5pt;${extra||''}`;
+  const filas = [];
+  for(let i = 0; i < cuantas; i++){
+    filas.push(`<tr>
+      <td style="${celda('text-align:center;font-weight:bold;background:'+MARCA_DOC.suave)}">${desde+i}</td>
+      <td style="${celda('white-space:nowrap;color:'+MARCA_DOC.gris)}">___/___/___</td>
+      <td style="${celda('width:34pt')}">&nbsp;</td>
+      <td style="${celda('text-align:center;color:'+MARCA_DOC.gris)}">P · V · D</td>
+      <td style="${celda('text-align:center;color:'+MARCA_DOC.gris)}">A · F · R</td>
+      <td style="${celda()}">&nbsp;</td>
+      <td style="${celda('width:80pt')}">&nbsp;</td>
+      <td style="${celda('width:80pt')}">&nbsp;</td>
+    </tr>`);
+  }
+
+  return `
+  <table style="width:100%;border-collapse:collapse;font-size:10pt;margin-bottom:6pt">
+    ${filaDato('Paciente', pac.name)}
+    ${filaDato('N.° de historia', pac.codigoHistoria || pac.historyCode || '')}
+    ${filaDato('Psicólogo(a) tratante', prof.name)}
+    ${q ? filaDato('Paquete', `${q.concepto || 'Paquete'} de ${q.sesiones} sesiones`) : ''}
+    ${filaDato('Hoja N.°', g.hf_hoja || '')}
+  </table>
+
+  ${tituloDoc('CONTROL DE SESIONES (continuación)')}
+  <p style="margin:0 0 5pt;font-size:8.5pt;color:${MARCA_DOC.gris}">
+    <b>Mod.:</b> P presencial · V virtual · D domicilio &nbsp;·&nbsp;
+    <b>Asist.:</b> A asistió · F faltó · R reprogramó</p>
+  <table style="width:100%;border-collapse:collapse;font-size:9pt">
+    <tr>
+      ${['N.°','Fecha','Hora','Mod.','Asist.','Actividad / Observaciones',
+         'Firma y sello psicólogo(a)','Firma paciente / apoderado']
+        .map(t => `<th style="border:1px solid ${MARCA_DOC.borde};padding:3pt 5pt;
+          background:${MARCA_DOC.principal};color:#fff;font-size:8.5pt">${t}</th>`).join('')}
+    </tr>
+    ${filas.join('')}
+  </table>
+  <p style="margin:8pt 0 0;font-size:8.5pt;color:${MARCA_DOC.gris}">
+    Esta hoja recoge firmas. El registro de lo atendido es la
+    <b>Ficha de control y seguimiento terapéutico</b>, que sale del sistema
+    con las sesiones, sus fechas y lo que se hizo en cada una.</p>`;
+}
 
 /* Las cuatro filas de objetivos, con su avance a mitad y al final del
    paquete. Se escriben acá y no a mano en el papel para que la hoja de
@@ -20016,8 +20696,9 @@ function viewTalleres(){
     <div class="kpi-grid">
       <div class="kpi"><div class="num">${proximos}</div><div class="label">Talleres programados</div></div>
       <div class="kpi"><div class="num">${inscritos}</div><div class="label">Personas inscritas</div></div>
+      ${!veoElDineroDelCentro() ? '' : `
       <div class="kpi ok"><div class="num">${fmtMoney(totalCobrado)}</div><div class="label">Cobrado en talleres</div></div>
-      <div class="kpi ${totalPorCobrar>0?'alert':'ok'}"><div class="num">${fmtMoney(totalPorCobrar)}</div><div class="label">Pendiente de cobro</div></div>
+      <div class="kpi ${totalPorCobrar>0?'alert':'ok'}"><div class="num">${fmtMoney(totalPorCobrar)}</div><div class="label">Pendiente de cobro</div></div>`}
     </div>
     <div class="formpanel" id="tallerForm">
       <div class="formgrid">
@@ -20400,6 +21081,8 @@ async function saveTaller(){
 async function deleteTaller(id){
   const t = DB.talleres.find(x=>x.id===id); if(!t) return;
   const n = tallerParticipantes(t).length;
+  if(await pedirBajaSiHaceFalta('talleres', id,
+      `Taller «${t.name||''}»${n? ` con ${n} inscritos`:''}`)) return;
   if(!confirm(`¿Eliminar el taller "${t.name}"${n? ` y sus ${n} inscritos`:''}? Esta acción no se puede deshacer.`)) return;
   DB.talleres = DB.talleres.filter(x=>x.id!==id);
   if(editingTallerId===id) editingTallerId = null;
@@ -21313,8 +21996,8 @@ function resumenGeneralHTML(){
       return `<tr>
         <td>${esc(p.name)}</td>
         <td>${paq && paq.total>0 ? `${paq.usadas}/${paq.total}` : `${sesionesAtendidas(p)}`}</td>
-        <td><span class="chip ${chip}">${estado}</span></td>
-        <td style="text-align:right">${bal.totalPrice>0? fmtMoney(bal.saldo) : '—'}</td>
+        ${!veoElDineroDelCentro() ? '' : `<td><span class="chip ${chip}">${estado}</span></td>
+        <td style="text-align:right">${bal.totalPrice>0? fmtMoney(bal.saldo) : '—'}</td>`}
         <td>${nov? `${haceCuanto(nov.dias)}<span class="sub">${esc(nov.etiqueta)}</span>`
                  : '<span class="hint">sin movimientos</span>'}</td>
       </tr>`;
@@ -21324,26 +22007,29 @@ function resumenGeneralHTML(){
     <div class="kpi-grid">
       <div class="kpi"><div class="num">${activos.length}</div>
         <div class="label">Pacientes activos</div></div>
+      ${!veoElDineroDelCentro() ? '' : `
       <div class="kpi ok"><div class="num">${alDia}</div>
         <div class="label">Al día con sus pagos</div></div>
       <div class="kpi ${conDeuda.length?'alert':'ok'}"><div class="num">${conDeuda.length}</div>
         <div class="label">Con pago pendiente</div></div>
       <div class="kpi ${saldoTotal>0?'warn':'ok'}"><div class="num">${fmtMoney(saldoTotal)}</div>
-        <div class="label">Total por cobrar</div></div>
+        <div class="label">Total por cobrar</div></div>`}
       <div class="kpi ${informes?'warn':'ok'}"><div class="num">${informes}</div>
         <div class="label">Informes pendientes</div></div>
+      ${!veoElDineroDelCentro() ? '' : `
       <div class="kpi ${margen>=0?'ok':'alert'}"><div class="num">${fmtMoney(margen)}</div>
-        <div class="label">Margen de ${mes}</div></div>
+        <div class="label">Margen de ${mes}</div></div>`}
     </div>
     <div class="tablewrap" style="margin-top:12px"><table id="rpt_general">
-      <tr><th>Paciente</th><th>Sesiones</th><th>Pago</th>
-          <th style="text-align:right">Saldo</th><th>Última novedad</th></tr>
-      ${filas || '<tr><td colspan="5" class="hint">Todavía no hay pacientes activos.</td></tr>'}
+      <tr><th>Paciente</th><th>Sesiones</th>${!veoElDineroDelCentro() ? '' :
+          `<th>Pago</th><th style="text-align:right">Saldo</th>`}<th>Última novedad</th></tr>
+      ${filas || `<tr><td colspan="${veoElDineroDelCentro() ? 5 : 3}" class="hint">Todavía no hay pacientes activos.</td></tr>`}
     </table></div>
+    ${!veoElDineroDelCentro() ? '' : `
     <p class="hint">Ingresos del centro este mes: ${fmtMoney(ingresoProf)}${
       ingresoProd? ` · productos ${fmtMoney(ingresoProd)}`:''} · gastos ${fmtMoney(gastos.total)}.
       El estado de pago sale de los pagos registrados, no de un campo que haya que
-      mantener a mano.</p>`;
+      mantener a mano.</p>`}`;
 }
 
 function renderNuevosContinuadoresHTML(desde, hasta){
@@ -25071,6 +25757,258 @@ function deQueSesion(a){
     a.delPaciente ? ' <span class="sub">lo subió el paciente</span>' : ''}`;
 }
 
+/* ===== Lo que el centro ya tiene, ofrecido en la sesión =============
+
+   Las casillas de «¿qué se hizo?» eran texto libre, y escribir a mano el
+   nombre de una prueba o de un material tiene dos problemas: se escribe
+   distinto cada vez —«wisc», «WISC-V», «Wisc 5»— y, sobre todo, obliga a
+   recordar qué hay. El centro tiene 20 pruebas catalogadas y 636
+   materiales; nadie se acuerda de los 636 en mitad de una sesión.
+
+   Ahora cada campo ofrece lo que hay, y al lado aparecen sugerencias
+   para ese paciente según su edad. */
+
+/* Las pruebas del catálogo, para el campo de «se aplicó una prueba».
+   Las de papel se siguen pudiendo escribir: el campo acepta ambas. */
+function opcionesDePruebaAplicada(){
+  return (DB.pruebas || [])
+    .filter(p => p.activa && !esPauta(p))
+    .map(p => p.siglas ? `${p.siglas} — ${p.nombre}` : p.nombre)
+    .concat((DB.pruebas || []).filter(p => p.activa && esPauta(p))
+      .map(p => `Evaluación del desarrollo · ${rangoDeEdadLegible(p.mesesMin, p.mesesMax)}`))
+    .sort((a,b)=>a.localeCompare(b,'es'));
+}
+
+/* El material que SÍ se le puede entregar a la familia.
+
+   Aquí está el cuidado que importa: de los 636 materiales, la mayoría
+   son «solo en sesión» o «reservado» —se usan en consulta y no salen de
+   ahí—, y los protocolos de pruebas nunca se entregan. Ofrecer todo en
+   este campo invitaría a mandar por WhatsApp lo que no se puede. */
+function materialesEntregables(paciente){
+  const edad = edadEnAnios(paciente);
+  return (DB.materiales || [])
+    .filter(m => m.activo !== false && seEntrega(m))
+    .filter(m => {
+      if(edad == null) return true;
+      const min = Number(m.edadMin || 0), max = Number(m.edadMax || 0);
+      if(!min && !max) return true;              // sin edad: sirve para cualquiera
+      if(min && edad < min) return false;
+      if(max && edad > max) return false;
+      return true;
+    })
+    .sort((a,b)=>String(a.titulo||'').localeCompare(String(b.titulo||''),'es'));
+}
+
+function edadEnAnios(p){
+  const meses = p ? mesesDeVida(p.id) : null;
+  return meses == null ? null : Math.floor(meses / 12);
+}
+
+/* Lo que ya se le entregó, para no volver a ofrecérselo. */
+function yaSeLeEntrego(pacienteId){
+  return new Set((DB.materialEntregas || [])
+    .filter(e => e.patientId === pacienteId && !e.anuladaEn)
+    .map(e => String(e.materialId || '')));
+}
+
+/* Las sugerencias. No es inteligencia: es mirar lo que el centro tiene,
+   descartar lo que ya se le dio y lo que no le corresponde por edad, y
+   poner delante lo de su misma línea de trabajo. Mejor tres sugerencias
+   que se entienden que una lista de seiscientos. */
+function materialesSugeridos(paciente, cuantos){
+  const dados = yaSeLeEntrego(paciente && paciente.id);
+  const libres = materialesEntregables(paciente).filter(m => !dados.has(String(m.id)));
+  if(!libres.length) return [];
+
+  // Si ya se le dio algo, se le ofrece más de esa misma sección: es la
+  // línea de trabajo que se viene siguiendo con él.
+  const seccionesUsadas = new Set((DB.materialEntregas || [])
+    .filter(e => e.patientId === (paciente && paciente.id) && !e.anuladaEn)
+    .map(e => (materialPorId(e.materialId) || {}).seccion)
+    .filter(Boolean));
+
+  const puntua = m => (seccionesUsadas.has(m.seccion) ? 2 : 0)
+                    + (String(m.destino || '') === 'familia' ? 1 : 0);
+
+  return libres
+    .slice()
+    .sort((a,b) => puntua(b) - puntua(a))
+    .slice(0, cuantos || 4);
+}
+
+/* El bloque de sugerencias debajo del campo de material. */
+function sugerenciasDeMaterial(paciente){
+  const sug = materialesSugeridos(paciente, 4);
+  const total = materialesEntregables(paciente).length;
+  if(!total){
+    return `<p class="hint">No hay material marcado como entregable para esta edad.
+      De los ${(DB.materiales||[]).length} del centro, la mayoría son
+      <b>solo para usar en sesión</b> y no salen del consultorio.</p>`;
+  }
+  if(!sug.length){
+    return `<p class="hint">Ya se le entregó todo el material entregable que le corresponde
+      por edad (${total}).</p>`;
+  }
+  return `<p class="hint" style="margin:6px 0 4px">
+      <b>${total}</b> material(es) se le pueden entregar. Sugerencias:</p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">
+      ${sug.map(m => `<button type="button" class="btn small secondary"
+        title="${esc(m.seccion || '')}"
+        onclick="ponerMaterialSugerido(${JSON.stringify(esc(m.titulo))})"
+        >${esc(m.titulo)}</button>`).join('')}
+    </div>`;
+}
+
+function ponerMaterialSugerido(titulo){
+  const chk = document.getElementById('hc_act_material');
+  const txt = document.getElementById('hc_actTxt_material');
+  if(chk && !chk.checked){ chk.checked = true; toggleActividad('material'); }
+  if(txt){ txt.value = titulo; txt.focus(); }
+}
+
+/* ===== Qué se hizo en la sesión =====================================
+
+   La nota SOAP cuenta lo que pasó. Esto anota lo que se hizo: si se
+   aplicó una prueba, si se entregó material, si quedó tarea, si se
+   derivó. Son cosas que después hay que poder buscar —«¿a quién le
+   apliqué el C.A.R.S. este año?»— y que dentro del texto del plan no se
+   encuentran sin releer la historia entera. */
+
+const ACTIVIDADES_DE_SESION = [
+  // `etiqueta` es la casilla que se marca; `chip` es como se lee
+  // después en la tarjeta, donde el espacio es poco.
+  {clave:'prueba',    etiqueta:'Se aplicó una prueba',     chip:'Prueba',   pide:'¿Cuál?'},
+  {clave:'material',  etiqueta:'Se le entregó material',   chip:'Material', pide:'¿Qué material?'},
+  {clave:'tarea',     etiqueta:'Quedó tarea para la casa', chip:'Tarea',    pide:'¿Qué tarea?'},
+  {clave:'derivacion',etiqueta:'Se derivó o se coordinó',  chip:'Derivación',pide:'¿A quién?'},
+];
+
+function camposDeActividades(valores, paciente){
+  const v = valores || {};
+  // Cada campo ofrece lo que el centro tiene, pero sigue aceptando
+  // texto libre: una prueba de papel o un material prestado no están
+  // en ningún catálogo y no por eso dejan de haber ocurrido.
+  const listas = {
+    prueba:   opcionesDePruebaAplicada(),
+    material: materialesEntregables(paciente).map(m => m.titulo),
+  };
+  return ACTIVIDADES_DE_SESION.map(a => {
+    const lista = listas[a.clave] || null;
+    const idLista = 'hc_lista_' + a.clave;
+    return `
+    <div style="margin-bottom:8px">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" id="hc_act_${a.clave}" ${v[a.clave] ? 'checked' : ''}
+               onchange="toggleActividad('${a.clave}')">
+        <span>${esc(a.etiqueta)}</span>
+      </label>
+      <div id="hc_actCaja_${a.clave}"
+           style="margin-top:4px;display:${v[a.clave] ? 'block' : 'none'}">
+        <input id="hc_actTxt_${a.clave}" placeholder="${esc(a.pide)}"
+               value="${esc(v[a.clave] || '')}" style="width:100%"
+               ${lista ? `list="${idLista}" autocomplete="off"` : ''}>
+        ${lista ? `<datalist id="${idLista}">${
+          lista.map(t => `<option value="${esc(t)}"></option>`).join('')}</datalist>` : ''}
+        ${a.clave === 'material' ? sugerenciasDeMaterial(paciente) : ''}
+        ${a.clave === 'prueba' && lista && lista.length
+          ? `<p class="hint" style="margin:4px 0 0">${lista.length} prueba(s) del centro en la lista.
+             Si fue una de papel, escríbela.</p>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function toggleActividad(clave){
+  const chk  = document.getElementById('hc_act_' + clave);
+  const txt  = document.getElementById('hc_actTxt_' + clave);
+  const caja = document.getElementById('hc_actCaja_' + clave);
+  if(!chk || !txt) return;
+  if(caja) caja.style.display = chk.checked ? 'block' : 'none';
+  if(chk.checked) txt.focus();
+  else txt.value = '';
+}
+
+/* Lo marcado, para guardarlo con la nota. Una casilla marcada sin
+   escribir qué se usó no sirve de nada: se guarda igual, pero vacía
+   dice «se aplicó una prueba» sin decir cuál, y eso es peor que no
+   anotarlo. Por eso se exige el texto. */
+function leerActividades(){
+  const out = {};
+  ACTIVIDADES_DE_SESION.forEach(a => {
+    const chk = document.getElementById('hc_act_' + a.clave);
+    const txt = document.getElementById('hc_actTxt_' + a.clave);
+    if(chk && chk.checked){
+      out[a.clave] = (txt && txt.value.trim()) || '';
+    }
+  });
+  return out;
+}
+
+function actividadesIncompletas(){
+  const act = leerActividades();
+  return ACTIVIDADES_DE_SESION
+    .filter(a => act[a.clave] === '')
+    .map(a => a.etiqueta);
+}
+
+/* Lo que se hizo, escrito para leer en la tarjeta de la nota. */
+function resumenDeActividades(ev){
+  const act = (ev && ev.actividades) || null;
+  if(!act) return '';
+  const partes = ACTIVIDADES_DE_SESION
+    .filter(a => act[a.clave])
+    .map(a => `<span class="chip neutral">${esc(a.chip)}: ${esc(act[a.clave])}</span>`);
+  return partes.length
+    ? `<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:4px">${partes.join('')}</div>`
+    : '';
+}
+
+/* ===== Adjuntar un archivo desde la propia sesión ================== */
+
+/* Lleva al formulario de adjuntos con esa sesión ya elegida. Antes
+   había que bajar hasta la sección de archivos y acordarse de cuál era
+   la sesión en el desplegable — y si se elige mal, el dibujo de un
+   paciente queda colgado de la sesión equivocada. */
+function adjuntarDesdeSesion(citaId){
+  const sel = document.getElementById('hc_attachCita');
+  if(sel) sel.value = citaId;
+  const caja = document.getElementById('hc_adjuntosForm');
+  if(caja){
+    caja.scrollIntoView({block:'center', behavior:'smooth'});
+    // El input de archivo se llama hc_fileInput; el nombre viejo no
+    // existia y el boton dejaba el formulario abierto sin abrir el
+    // selector, que es justo el paso que se queria ahorrar.
+    const f = document.getElementById('hc_fileInput');
+    if(f) setTimeout(()=>f.click(), 400);
+  }
+}
+
+/* ===== Lo que falta en la ficha de un paciente ===================== */
+
+/* Los campos que una historia clínica necesita y que hoy están en
+   blanco. No es burocracia: sin fecha de nacimiento el sistema no sabe
+   qué hoja de desarrollo le toca a un niño, y sin teléfono no se le
+   puede avisar de nada. */
+const CAMPOS_QUE_FALTAN = [
+  {clave:'birthDate', etiqueta:'fecha de nacimiento', porque:'de ella sale la hoja de evaluación que le toca'},
+  {clave:'phone',     etiqueta:'teléfono',            porque:'sin él no se le puede recordar la cita'},
+  {clave:'dni',       etiqueta:'documento',           porque:'hace falta para los informes y las constancias'},
+];
+
+function loQueFaltaEnLaFicha(p){
+  if(!p) return [];
+  return CAMPOS_QUE_FALTAN.filter(c => !String(p[c.clave] || '').trim());
+}
+
+/* Cuántos pacientes tienen algo sin llenar, para el aviso de Alertas. */
+function fichasIncompletas(){
+  return (DB.patients || [])
+    .filter(p => p.active !== false)
+    .map(p => ({p, falta: loQueFaltaEnLaFicha(p)}))
+    .filter(x => x.falta.length);
+}
+
 /* ===== Las sesiones que se atendieron y no se escribieron ===========
 
    Una atención sin nota es una atención que no se puede acreditar. El
@@ -25132,8 +26070,11 @@ function bloqueDeSesionesSinNota(patient){
     <td>${esc(etiquetaDeSesion(tipoDeSesion(a)))}
       ${codigoDeAtencion(a) ? chipDeCodigo(a) : ''}</td>
     <td>${esc(a.modality || '')}</td>
-    <td><button class="btn small" onclick="escribirNotaDeSesion('${a.id}')">
-      ✍ Escribir lo que se hizo</button></td>
+    <td style="white-space:nowrap">
+      <button class="btn small" onclick="escribirNotaDeSesion('${a.id}')">
+        ✍ Escribir lo que se hizo</button>
+      <button class="btn small secondary" title="Subir un archivo de esta sesión"
+        onclick="adjuntarDesdeSesion('${a.id}')">📎 Adjuntar</button></td>
   </tr>`).join('');
 
   return `<div class="card" style="border-left:4px solid var(--alert);margin-bottom:12px">
@@ -25226,14 +26167,31 @@ async function addEvolucion(){
   // De qué sesión es. Sin esto la nota queda suelta y esa atención
   // sigue contando como no registrada.
   const citaId = (document.getElementById('hc_evoCita')||{}).value || '';
+  // Una casilla marcada sin decir qué fue dice «se aplicó una prueba»
+  // y no cuál: eso es peor que no anotarlo.
+  const faltan = actividadesIncompletas();
+  if(faltan.length){
+    alert('Marcaste «' + faltan.join('», «') + '» pero no escribiste qué fue.');
+    return;
+  }
+  const actividades = leerActividades();
   currentHistoriaData.evolucion.push({id:uid(), fecha, citaId,
-    subjetivo:s, objetivo:o, analisis:a, plan:pl});
+    subjetivo:s, objetivo:o, analisis:a, plan:pl,
+    actividades: Object.keys(actividades).length? actividades : null});
   await setColl('historia_'+currentHistoryPatientId, currentHistoriaData);
   // Los campos se vacían: si quedaran escritos, el siguiente «Agregar»
   // repetiría la misma nota en otra sesión sin que nadie lo note.
   ['hc_evoS','hc_evoO','hc_evoA','hc_evoP'].forEach(function(id){
     const el = document.getElementById(id);
     if(el) el.value = '';
+  });
+  ACTIVIDADES_DE_SESION.forEach(function(a){
+    const c = document.getElementById('hc_act_'+a.clave);
+    const t = document.getElementById('hc_actTxt_'+a.clave);
+    const caja = document.getElementById('hc_actCaja_'+a.clave);
+    if(c) c.checked = false;
+    if(t) t.value = '';
+    if(caja) caja.style.display = 'none';
   });
   await copiarNotaAConjuntos(fecha, {subjetivo:s, objetivo:o, analisis:a, plan:pl});
   renderPanel();
@@ -25790,6 +26748,7 @@ function viewHistoria(){
       ${ev.objetivo?`<p style="margin:6px 0"><b>O:</b> ${ev.objetivo}</p>`:''}
       ${ev.analisis?`<p style="margin:6px 0"><b>A:</b> ${ev.analisis}</p>`:''}
       ${ev.plan?`<p style="margin:6px 0"><b>P:</b> ${ev.plan}</p>`:''}
+      ${resumenDeActividades(ev)}
     </div>
   `).join('');
 
@@ -25954,6 +26913,12 @@ function viewHistoria(){
     <div class="field"><label>O — Objetivo (observación del profesional)</label><textarea id="hc_evoO" rows="2"></textarea></div>
     <div class="field"><label>A — Análisis / evaluación clínica</label><textarea id="hc_evoA" rows="2"></textarea></div>
     <div class="field"><label>P — Plan (tareas, próximos pasos)</label><textarea id="hc_evoP" rows="2"></textarea></div>
+    <div class="field"><label>¿Qué se hizo en esta sesión?</label>
+      <p class="hint" style="margin:0 0 6px">Marca lo que corresponda y escribe qué fue.
+        Así después se puede buscar —a quién se le aplicó una prueba, qué material salió—
+        sin releer la historia entera.</p>
+      ${camposDeActividades(null, patient)}
+    </div>
     <button class="btn" onclick="addEvolucion()">+ Agregar nota de sesión</button>
     <div style="margin-top:12px">${evolucionCards || '<div class="empty">Sin notas de evolución registradas.</div>'}</div>
 
@@ -25964,7 +26929,7 @@ function viewHistoria(){
       <b>Imagen, PDF, Word, Excel, audio o video hasta ${Math.round(TOPE_ANEXO/1048576)}MB.</b>
       Más grande que eso, mejor por enlace: el navegador tiene que cargarlo entero en
       memoria antes de mandarlo.</p>
-    <div class="formgrid">
+    <div class="formgrid" id="hc_adjuntosForm">
       <div class="field"><label>Categoría</label>
         <select id="hc_attachCategory">
           <option>Produccion del paciente</option><option>Protocolo aplicado</option>
@@ -26889,7 +27854,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-11-04p · se ve qué sesiones faltan por escribir';
+const PANEL_VERSION = 'v2026-11-14e · la psicologa ve lo suyo y nada de plata';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

@@ -251,8 +251,12 @@ final class Historia extends Repositorio
             'firmadoEn'   => (string) ($e['firmado_en'] ?? ''),
             'firmadoPor'  => (string) ($e['firma_nombre'] ?? ''),
             'citaId'      => (string) ($e['cita_uid'] ?? ''),
+            // Lo concreto que pasó en la sesión: qué prueba se aplicó,
+            // qué material se entregó, qué tarea quedó. Buscarlo dentro
+            // del texto del plan no es buscar, es releerlo todo.
+            'actividades' => json_decode((string) ($e['actividades'] ?? 'null'), true) ?: null,
         ], Database::todos(
-            'SELECT e.id, e.fecha, e.subjetivo, e.objetivo, e.analisis, e.plan,
+            'SELECT e.id, e.fecha, e.subjetivo, e.objetivo, e.analisis, e.plan, e.actividades,
                     e.firmado_en, c.uid AS cita_uid,
                     COALESCE(per.nombre_completo, u.nombre_completo, u.usuario) AS firma_nombre
                FROM hc_evoluciones e
@@ -525,6 +529,9 @@ final class Historia extends Repositorio
                 // las notas entraban sueltas, y entonces no hay forma de
                 // saber qué atención quedó sin registrar.
                 self::citaIdDe($e['citaId'] ?? null),
+                is_array($e['actividades'] ?? null) && $e['actividades'] !== []
+                    ? json_encode($e['actividades'], JSON_UNESCAPED_UNICODE)
+                    : null,
             ];
             $id = $this->idNumerico($e['id'] ?? null, 'ev', 'hc_evoluciones', 'historia_id', $historiaId);
             if ($id !== null) {
@@ -534,7 +541,8 @@ final class Historia extends Repositorio
                 if ($firmada === null) {
                     Database::query(
                         'UPDATE hc_evoluciones SET historia_id=?, fecha=?, subjetivo=?,
-                                objetivo=?, analisis=?, plan=?, cita_id=? WHERE id=?',
+                                objetivo=?, analisis=?, plan=?, cita_id=?,
+                                actividades=? WHERE id=?',
                         [...$params, $id]
                     );
                 }
@@ -542,8 +550,9 @@ final class Historia extends Repositorio
             } else {
                 Database::query(
                     'INSERT INTO hc_evoluciones
-                        (historia_id, fecha, subjetivo, objetivo, analisis, plan, cita_id)
-                     VALUES (?,?,?,?,?,?,?)',
+                        (historia_id, fecha, subjetivo, objetivo, analisis, plan,
+                         cita_id, actividades)
+                     VALUES (?,?,?,?,?,?,?,?)',
                     $params
                 );
                 $conservar[] = Database::ultimoId();

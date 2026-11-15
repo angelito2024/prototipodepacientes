@@ -23,6 +23,7 @@ use Centro\Auth;
 use Centro\Colecciones;
 use Centro\Database;
 use Centro\Http;
+use Centro\Repos\Bajas;
 
 $accion = (string) ($_GET['accion'] ?? 'coleccion');
 
@@ -452,6 +453,103 @@ try {
                 'hc_evoluciones');
             Http::ok(['ok' => true]);
 
+        case 'listo_para_internet':
+            // El repaso antes de salir a internet. En Laragon varias cosas
+            // que afuera son un agujero aca son lo normal, y ninguna avisa.
+            // Esto las comprueba y dice que hacer, en vez de dejarlo en una
+            // lista que alguien tiene que acordarse de repasar el dia de la
+            // mudanza.
+            Auth::exigir();
+            if (!Auth::puede('config.editar')) {
+                Http::error('Esto lo revisa el administrador.', 403);
+            }
+            Http::ok(\Centro\ListoParaInternet::revisar());
+            break;
+
+        case 'solicitar_baja':
+            // Quien no puede ejecutar bajas las pide: la fila se marca
+            // eliminada —le desaparece de su pantalla, porque si siguiera
+            // viéndola pensaría que no se hizo— y queda la solicitud para
+            // el administrador, que es quien va a llamarlo.
+            //
+            // Quien SÍ puede ejecutar no pasa por acá: borra desde la
+            // conciliación de siempre. Mandarlo igual a la bandeja le
+            // haría pedirse permiso a sí mismo.
+            Auth::exigir();
+            $c = Http::cuerpo();
+            $r = Bajas::pedir(
+                (string) ($c['coleccion'] ?? ''),
+                (string) ($c['uid'] ?? ''),
+                (string) ($c['rotulo'] ?? ''),
+                (string) ($c['motivo'] ?? '')
+            );
+            if (!$r['ok']) {
+                Http::error((string) $r['error'], 400);
+            }
+            Http::ok(['uid' => $r['uid']]);
+            break;
+
+        case 'bajas_pendientes':
+            // La bandeja. Trae el teléfono de quien pidió cada baja, no
+            // solo su nombre: esto se resuelve llamando al profesional, y
+            // buscar su número en otra pestaña es lo que hace que la
+            // bandeja no se use.
+            Auth::exigir();
+            if (!Bajas::puedeEjecutar()) {
+                Http::error('Esto lo resuelve el administrador.', 403);
+            }
+            Http::ok(['solicitudes' => Bajas::pendientes()]);
+            break;
+
+        case 'resolver_baja':
+            // El administrador confirma la baja o devuelve la fila.
+            // Confirmar no toca la tabla de origen —ya está marcada desde
+            // que se pidió—; devolver le quita la fecha de borrado y la
+            // fila reaparece donde estaba.
+            Auth::exigir();
+            $c = Http::cuerpo();
+            $r = Bajas::resolver(
+                (string) ($c['uid'] ?? ''),
+                (bool) ($c['confirmar'] ?? false),
+                (string) ($c['nota'] ?? '')
+            );
+            if (!$r['ok']) {
+                Http::error((string) $r['error'], 403);
+            }
+            Http::ok(['hecho' => $r['hecho']]);
+            break;
+
+        case 'pendientes_historia':
+            // Cuántas atenciones se dieron sin que nadie escribiera nada.
+            // Lo cuenta el servidor porque el panel solo tiene en memoria
+            // la historia que está abierta, y el aviso tiene que hablar de
+            // todas: justamente las que nadie abre son las que faltan.
+            Auth::exigir();
+            if (!Auth::puede('historia.ver')) {
+                Http::error('No tiene permiso para ver historias.', 403);
+            }
+            $filas = Database::todos(
+                'SELECT per.uid AS paciente, per.nombre_completo AS nombre,
+                        COUNT(*) AS atenciones,
+                        SUM(ev.id IS NULL) AS sin_nota,
+                        MIN(CASE WHEN ev.id IS NULL THEN DATE(c.inicio) END) AS mas_antigua
+                   FROM citas c
+                   JOIN personas per ON per.id = c.paciente_id
+                   LEFT JOIN hc_evoluciones ev ON ev.cita_id = c.id
+                  WHERE c.estado = ? AND c.eliminado_en IS NULL
+                  GROUP BY per.uid, per.nombre_completo
+                 HAVING sin_nota > 0
+                  ORDER BY sin_nota DESC',
+                ['Completada']
+            );
+            Http::ok(['ok' => true, 'pacientes' => array_map(static fn($f) => [
+                'paciente'   => (string) $f['paciente'],
+                'nombre'     => (string) $f['nombre'],
+                'atenciones' => (int) $f['atenciones'],
+                'sinNota'    => (int) $f['sin_nota'],
+                'masAntigua' => (string) ($f['mas_antigua'] ?? ''),
+            ], $filas)]);
+
         case 'paquete_en_espera':
         case 'paquete_reactivar':
             // Pausar un paquete no es cerrarlo: el dinero y las sesiones
@@ -535,8 +633,16 @@ try {
             $anio = preg_match('/^\d{4}$/', (string) ($cuerpo['anio'] ?? ''))
                 ? (string) $cuerpo['anio']
                 : date('Y');
+            // Serie propia, con su propia letra. La constancia de
+            // liquidacion a un profesional y el recibo de un paciente son
+            // documentos distintos, y hasta la migracion 40 compartian la
+            // letra R: con los pagos numerados R-2026-00001..37, la
+            // siguiente liquidacion habria sacado un R- ya usado y el
+            // INSERT habria reventado contra el indice unico de
+            // pagos.numero_recibo. L de liquidacion, y cada serie corre
+            // por su lado.
             Http::ok(['ok' => true,
-                'numero' => \Centro\Correlativos::formateado('recibo_prof', 'R', $anio)]);
+                'numero' => \Centro\Correlativos::formateado('liquidacion', 'L', $anio)]);
 
         case 'coleccion':
             manejarColeccion();

@@ -137,4 +137,9 @@ Http::ok([
     'tieneClave' => is_file($carpeta . '/clave.txt')
                     && trim((string) file_get_contents($carpeta . '/clave.txt')) !== '',
     'fallas'     => $fallas,
+    // Los adjuntos clinicos viven en disco, no en la base: el dump de
+    // MySQL guarda el rotulo del archivo y no el archivo. Se informan
+    // aparte para que la pantalla pueda decir si estan cubiertos; el
+    // panel personal no tiene adjuntos, asi que ahi va en null.
+    'adjuntos'   => $esPersonal ? null : ($parte['adjuntos'] ?? null),
 ]);

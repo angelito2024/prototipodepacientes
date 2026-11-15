@@ -27,12 +27,33 @@ final class Auth
         if (PHP_SAPI === 'cli' || headers_sent()) {
             return;
         }
+        // `secure` se decide solo, mirando por donde llego el pedido.
+        //
+        // Estaba comentado con una nota que decia "activar cuando el sitio
+        // use HTTPS", y eso solo funciona si alguien se acuerda el dia que
+        // el panel sale a internet. Si no se acuerda, la cookie de sesion
+        // viaja en claro y cualquiera en la misma red se la queda: con esa
+        // cookie se entra al panel sin saber la contrasena, y de ahi a las
+        // historias clinicas.
+        //
+        // Puesto a mano habria que recordar lo contrario tambien: con
+        // `secure` fijo en true, en Laragon (que es HTTP) el navegador
+        // descarta la cookie y no se puede ni entrar.
+        //
+        // Se mira tambien X-Forwarded-Proto porque en un hosting el
+        // candado suele terminar en el balanceador y a PHP el pedido le
+        // llega por HTTP: ahi $_SERVER['HTTPS'] viene vacio y la cookie
+        // quedaria sin proteger justo donde hace falta.
+        $porHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (int) ($_SERVER['SERVER_PORT'] ?? 0) === 443
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+
         session_set_cookie_params([
             'lifetime' => 0,
             'path'     => '/',
             'httponly' => true,
             'samesite' => 'Lax',
-            // 'secure' => true  <- activar cuando el sitio use HTTPS
+            'secure'   => $porHttps,
         ]);
         session_start();
     }

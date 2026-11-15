@@ -206,6 +206,87 @@ if ($null -eq $clave) {
     }
 }
 
+
+# =====================================================================
+#  Los adjuntos clínicos, que no están en la base
+#
+#  La base guarda el nombre del archivo y de qué sesión es; el archivo
+#  en sí vive en disco, en storage\AAAA\MM. Un respaldo que solo vuelque
+#  MySQL deja la historia clínica diciendo «dibujo de la persona bajo la
+#  lluvia» encima de un archivo que ya no existe: queda el rótulo sin la
+#  prueba, que para acreditar una atención no sirve de nada.
+#
+#  Lo que NO entra es storage\materiales: son 3.4 GB de packs de otros
+#  autores que se vuelven a importar desde sus originales. Lo que sube
+#  es lo irreemplazable —la producción del paciente, el protocolo
+#  aplicado, el documento firmado—, que pesa poco y no se puede volver a
+#  pedir.
+#
+#  Va cifrado por lo mismo que la base: es material clínico.
+# =====================================================================
+
+$almacen = Join-Path (Split-Path $PSScriptRoot -Parent) 'storage'
+if (Test-Path $almacen) {
+    try {
+        # Todo lo de storage salvo la carpeta de materiales.
+        $sueltos = Get-ChildItem -Path $almacen -Recurse -File |
+                   Where-Object { $_.FullName -notlike '*\storage\materiales\*' }
+
+        if ($sueltos.Count -eq 0) {
+            $estado.adjuntos = [ordered]@{
+                cuantos = 0
+                nota    = 'Todavia no hay adjuntos clinicos que respaldar.'
+            }
+            Anotar "OK  sin adjuntos clinicos que respaldar"
+        } else {
+            $zip = Join-Path $destino "adjuntos_$sello.zip"
+            # Se comprimen las carpetas de primer nivel salvo materiales,
+            # no "storage\*": con el comodin entrarian los 3.4 GB de packs
+            # y el respaldo nocturno pasaria de 1 MB a varios giga.
+            # Se pasan las carpetas enteras y no los archivos uno por uno
+            # para que el zip conserve las rutas AAAA\MM que guarda la base:
+            # un zip plano no se puede restaurar.
+            $aMeter = Get-ChildItem -Path $almacen |
+                      Where-Object { $_.Name -ne 'materiales' }
+            Compress-Archive -Path $aMeter.FullName -DestinationPath $zip -Force `
+                             -CompressionLevel Optimal
+            $mbz = [math]::Round((Get-Item $zip).Length / 1MB, 2)
+
+            $estado.adjuntos = [ordered]@{
+                archivo = "adjuntos_$sello.zip"
+                cuando  = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+                cuantos = $sueltos.Count
+                mb      = $mbz
+                fuera   = $false
+            }
+            Anotar "OK  adjuntos_$sello.zip  ($($sueltos.Count) archivos, $mbz MB)"
+            Write-Host "Adjuntos clinicos: $($sueltos.Count) archivos ($mbz MB)" -ForegroundColor Green
+
+            if ($null -ne $clave) {
+                $cifradoZ = Join-Path $nube "adjuntos_$sello.zip.cifrado"
+                Protect-Archivo -Origen $zip -Destino $cifradoZ -Clave $clave
+                Get-ChildItem -Path $nube -Filter 'adjuntos_*.zip.cifrado' |
+                    Sort-Object LastWriteTime -Descending | Select-Object -Skip 14 |
+                    ForEach-Object { Remove-Item $_.FullName -Force }
+                $estado.adjuntos.fuera = $true
+                Anotar "OK  adjuntos cifrados en OneDrive"
+                Write-Host "Adjuntos cifrados en OneDrive" -ForegroundColor Green
+            }
+
+            # Las viejas, con el mismo criterio que las de la base.
+            Get-ChildItem -Path $destino -Filter 'adjuntos_*.zip' |
+                Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$diasQueGuarda) } |
+                ForEach-Object { Remove-Item $_.FullName -Force }
+        }
+        GuardarEstado
+    } catch {
+        $estado.problema = "La base se respaldo, pero los adjuntos clinicos no."
+        GuardarEstado
+        Anotar "ERROR al respaldar adjuntos: $($_.Exception.Message)"
+        Write-Host "ERROR: los adjuntos clinicos no se respaldaron." -ForegroundColor Red
+        Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+    }
+}
 # =====================================================================
 #  Las finanzas personales, que viven en su propia base
 #

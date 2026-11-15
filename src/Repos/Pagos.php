@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Centro\Repos;
 
 use Centro\Auth;
+use Centro\Correlativos;
 use Centro\Database;
 use Centro\Repositorio;
 
@@ -41,6 +42,7 @@ final class Pagos extends Repositorio
         $salida = [];
         foreach (Database::todos(
             'SELECT pg.uid, pg.fecha, pg.hora, pg.monto, pg.concepto, pg.tipo_pago,
+                    pg.numero_recibo,
                     mp.nombre AS metodo, pac.uid AS paciente_uid, cit.uid AS cita_uid
                FROM pagos pg
                LEFT JOIN personas pac    ON pac.id = pg.paciente_id
@@ -61,6 +63,10 @@ final class Pagos extends Repositorio
                 // Si el cobro se hizo desde una cita, queda atado a ella: así
                 // la agenda sabe qué sesión está pagada y cuál no.
                 'citaId'      => self::nz($f['cita_uid'] ?? null),
+                // El numero del comprobante. Los pagos anteriores a la
+                // migracion 40 no tenian ninguno; de ahi en adelante lo pone
+                // el servidor al guardarlos.
+                'numeroRecibo' => self::nz($f['numero_recibo'] ?? null),
             ];
         }
         return $salida;
@@ -128,6 +134,43 @@ final class Pagos extends Repositorio
                     $usuarioId,
                 ]
             );
+
+            /* El numero del comprobante lo pone el SERVIDOR, y despues de que
+               el pago exista.
+
+               No lo puede calcular el panel: manda la coleccion entera en
+               cada guardado, asi que «el ultimo + 1» daria el mismo numero en
+               dos pantallas abiertas — y eso es exactamente lo que viene con
+               caja y admision trabajando a la vez.
+
+               Se pide DESPUES del INSERT a proposito: si se pidiera antes y
+               el INSERT fallara, el numero quedaria gastado y la serie con un
+               hueco que despues hay que explicar.
+
+               Y se mira primero si ya tiene: un pago que se vuelve a mandar
+               en la siguiente conciliacion —cosa que pasa en cada guardado—
+               no debe estrenar un numero nuevo, o el mismo pago cambiaria de
+               comprobante cada vez que alguien toca la pantalla.
+
+               El anio es el del PAGO, no el de hoy: un recibo es de cuando se
+               entrego la plata. */
+            $yaTiene = Database::valor(
+                'SELECT numero_recibo FROM pagos WHERE uid = ?', [$uid]
+            );
+            if ($yaTiene === null || $yaTiene === '') {
+                try {
+                    $anio = substr($fecha, 0, 4);
+                    Database::query(
+                        'UPDATE pagos SET numero_recibo = ?
+                          WHERE uid = ? AND (numero_recibo IS NULL OR numero_recibo = \'\')',
+                        [Correlativos::formateado('recibo', 'R', $anio), $uid]
+                    );
+                } catch (\Throwable) {
+                    // Si no se puede numerar, el pago queda igual. Perder el
+                    // pago por no poder ponerle folio seria mucho peor que un
+                    // recibo sin numero.
+                }
+            }
         }
 
         // Un pago eliminado en el panel se ANULA: queda el rastro contable de

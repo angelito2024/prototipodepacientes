@@ -34,7 +34,7 @@ final class Pacientes extends Repositorio
         $filas = Database::todos(
             "SELECT p.id, p.uid, p.nombre_completo, p.documento, p.telefono, p.email,
                     p.dia_cumple, p.fecha_nacimiento, p.sexo, p.notas, p.activo,
-                    pa.tipo_atencion, pa.modalidad_default, pa.es_menor,
+                    pa.tipo_atencion, pa.modalidad_default, pa.zona_horaria, pa.es_menor,
                     pa.enlace_default, pa.direccion_default, pa.referencia_default,
                     pa.estado_informe, pa.fecha_limite_informe, pa.estado_pago_manual,
                     pa.avisar_paciente,
@@ -91,6 +91,10 @@ final class Pacientes extends Repositorio
                 'email'              => (string) ($f['email'] ?? ''),
                 'type'               => (string) $f['tipo_atencion'],
                 'modality'           => (string) $f['modalidad_default'],
+                // Dónde está el paciente. Vacío es Perú, que es casi
+                // siempre: solo hace falta para quien se atiende desde
+                // otro país y lee la hora en su propio reloj.
+                'zonaHoraria'        => (string) ($f['zona_horaria'] ?? ''),
                 'professionalId'     => (string) ($f['profesional_uid'] ?? ''),
                 'billingType'        => $act['billingType'] ?? 'Paquete',
                 // Cuando dos personas comparten un paquete, aquí va el
@@ -283,8 +287,9 @@ final class Pacientes extends Repositorio
                     (persona_id, tipo_atencion, modalidad_default, profesional_id, es_menor,
                      enlace_default, direccion_default, referencia_default,
                      estado_informe, fecha_limite_informe, estado_pago_manual,
-                     avisar_paciente, consentimiento_fecha, consentimiento_firmante)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     avisar_paciente, consentimiento_fecha, consentimiento_firmante,
+                     zona_horaria)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON DUPLICATE KEY UPDATE
                     tipo_atencion        = VALUES(tipo_atencion),
                     modalidad_default    = VALUES(modalidad_default),
@@ -297,6 +302,7 @@ final class Pacientes extends Repositorio
                     fecha_limite_informe = VALUES(fecha_limite_informe),
                     estado_pago_manual   = VALUES(estado_pago_manual),
                     avisar_paciente      = VALUES(avisar_paciente),
+                    zona_horaria         = VALUES(zona_horaria),
                     consentimiento_fecha    = VALUES(consentimiento_fecha),
                     consentimiento_firmante = VALUES(consentimiento_firmante)',
                 [
@@ -314,6 +320,7 @@ final class Pacientes extends Repositorio
                     self::avisoDe($item, 'patient'),
                     self::fecha($item['consentimientoFecha'] ?? null),
                     self::nz($item['consentimientoFirmante'] ?? null),
+                    self::nz($item['zonaHoraria'] ?? null),
                 ]
             );
 
