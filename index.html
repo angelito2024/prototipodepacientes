@@ -331,6 +331,13 @@
   .tablewrap.is-scrollable td:last-child{background:var(--surface);}
   .tablewrap.is-scrollable th:last-child{background:var(--surface-alt);}
   .tablewrap.is-scrollable tr:hover td:last-child{background:var(--surface-alt);}
+  /* La columna anclada no puede ser más ancha que un tercio de la tabla:
+     si lo es, tapa todas las demás y la barra se mueve sin mostrar nada
+     (pasó en Profesionales al sumar un botón). Los botones bajan de línea. */
+  .tablewrap.is-scrollable td:last-child{
+    white-space:normal !important; min-width:220px; max-width:min(380px, 34vw);
+  }
+  .tablewrap.is-scrollable td:last-child .btn{margin:2px 0;}
   tr:hover td{background:var(--surface-alt);}
   .card table{background:transparent;}
   .card .tablewrap{background:var(--surface);}
@@ -1414,10 +1421,20 @@ async function comprobarVersionDelPrograma(){
     const r = await fetch(`${API_URL}?accion=salud`, {credentials:'same-origin'});
     const d = await r.json();
     const enDisco = d && d.panel ? String(d.panel.version||'') : '';
-    if(!enDisco || enDisco === PANEL_VERSION) return;
+    // Dos señales, porque la primera depende de acordarse: el número de
+    // versión se cambia a mano y se olvidó varias veces seguidas —los
+    // arreglos de pantalla no llegaban y «Actualizar» parecía no hacer
+    // nada—. La segunda no depende de nadie: si el archivo en el servidor
+    // se modificó DESPUÉS de que se abrió esta ventana, esta ventana es
+    // vieja. (Un margen de 5 s cubre los relojes y la propia carga.)
+    const modificado = d && d.panel && d.panel.modificado ? Date.parse(d.panel.modificado) : NaN;
+    const masNuevoEnDisco = !isNaN(modificado) && modificado > performance.timeOrigin + 5000;
+    const otraVersion = enDisco && enDisco !== PANEL_VERSION;
+    if(!otraVersion && !masNuevoEnDisco) return;
     if(confirm('Hay una versión más nueva del panel.\n\n'
-      + 'Esta ventana: ' + PANEL_VERSION + '\n'
-      + 'En el servidor: ' + enDisco + '\n\n'
+      + (otraVersion
+          ? 'Esta ventana: ' + PANEL_VERSION + '\nEn el servidor: ' + enDisco + '\n\n'
+          : 'La pantalla se mejoró después de que abriste esta ventana.\n\n')
       + 'El botón Actualizar trae los datos, pero los cambios de la pantalla '
       + '(botones nuevos, arreglos) solo llegan recargando.\n\n'
       + '¿Recargar ahora? No se pierde nada de lo guardado.')){
@@ -1553,6 +1570,9 @@ async function setColl(key, value){
       if(el){ el.textContent = '⏳ Guardando…'; el.style.color = 'var(--accent)'; }
       await apiPut(key, value);
       if(el){ el.textContent = ''; }
+      // Un pago, una ficha o una atención cambian quién debe: se vuelve a
+      // publicar (o a leer) la deuda de cada paciente.
+      if(key==='payments' || key==='patients' || key==='appointments') actualizarDeudas();
       return true;
     }catch(e){
       if(e.conflicto){
@@ -2507,6 +2527,7 @@ async function loadAll(){
     setColl('centerInfo', DB.centerInfo);
   }
   await cuadrarSesionesConCitas();
+  actualizarDeudas();
 }
 
 /* Ajustes de contador pendientes de avisar al usuario (se muestran una vez
@@ -2799,6 +2820,8 @@ const PERMISO_DE_PESTANA = {
   graficos:      'finanzas.reportes',
   ideas:         'finanzas.reportes',
   reportes:      'reportes.ver',
+  mensajes:      'pacientes.ver',         // a sus pacientes; al equipo, solo quien ve todo
+  miFicha:       null,                    // la decide soyProfesionalConCuenta()
   personal:      null,                   // es del panel personal, va aparte
 };
 
@@ -2822,7 +2845,276 @@ function esAdministrador(){
 
 /* Las pestañas que este usuario sí puede usar. */
 function tabsPermitidas(lista){
-  return lista.filter(t => puedo(PERMISO_DE_PESTANA[t.id]));
+  return lista.filter(t => t.id === 'miFicha'
+    ? soyProfesionalConCuenta()
+    : puedo(PERMISO_DE_PESTANA[t.id]));
+}
+
+/* ===================== MENSAJES DEL DÍA ===============================
+
+   Un mensaje de ánimo distinto cada día, con la fecha, para cada paciente
+   y para cada profesional. Tres cuidados, porque quien lo recibe está en
+   terapia:
+     · nada de positividad obligada («todo pasa por algo», «sé feliz»):
+       se valida el esfuerzo y el paso pequeño, no se exige estar bien;
+     · nada que nombre su motivo de consulta: el celular lo puede ver otro;
+     · al menor no se le escribe a él: se le escribe a su familia.
+   Cada persona recibe una frase diferente cada día y no se repite en un
+   mes: el número sale del día del año más uno propio de cada persona.
+   El envío es uno por uno por WhatsApp: mandarlo solo, sin tocar nada,
+   exige la API de WhatsApp Business, que es un servicio aparte y pago. */
+
+const FRASES_PACIENTE = [
+  'Hoy no hace falta hacerlo perfecto. Basta con dar un paso, aunque sea pequeño.',
+  'Lo que sientes es válido. Darte un momento para escucharte también es avanzar.',
+  'Respira hondo tres veces. Ese minuto también es para ti.',
+  'Los avances no siempre se ven de un día para otro, pero se van sumando.',
+  'Pedir ayuda es una forma de valentía. Gracias por darte este espacio.',
+  'Hoy intenta tratarte con la misma amabilidad con la que tratarías a alguien que quieres.',
+  'Un día difícil no borra todo lo que ya has avanzado.',
+  'Descansar no es rendirse: también es parte del camino.',
+  'Celebra algo pequeño de hoy. Lo pequeño también cuenta.',
+  'No tienes que cargar con todo a la vez. Una cosa por vez está bien.',
+  'Tu ritmo es tu ritmo. No hace falta compararlo con el de nadie.',
+  'Hoy puedes elegir una sola cosa que te haga bien, y hacerla con calma.',
+  'Está bien no tener todas las respuestas. Seguir buscando ya es valioso.',
+  'Mírate con paciencia: estás aprendiendo algo nuevo sobre ti.',
+  'Si hoy pesa, recuerda: los días cambian, y tú no estás solo(a) en esto.',
+  'Agradece a tu cuerpo por acompañarte hoy. Un vaso de agua, una pausa, un estiramiento.',
+  'Lo que estás construyendo lleva tiempo, y el tiempo que le das vale la pena.',
+  'Decir «no puedo más por hoy» también es cuidarse.',
+  'Hoy intenta notar una cosa buena, por sencilla que sea. Anótala si puedes.',
+  'Cada sesión, cada intento, cada pausa: todo forma parte del proceso.',
+  'Tus emociones no te definen; te dan información. Escúchalas con cariño.',
+  'Sal un momento a mirar el cielo. A veces la mente necesita un poco de horizonte.',
+  'Hoy puedes ser tu propio refugio por un rato.',
+  'Equivocarse es humano. Volver a intentarlo, también.',
+  'No subestimes lo que ya lograste para llegar hasta aquí.',
+  'Una conversación sincera, una caminata corta, una canción que te guste: elige una para hoy.',
+  'Poner límites también es una forma de quererse.',
+  'Hoy no tienes que demostrar nada. Solo estar, y estar bien contigo.',
+  'Lo que hoy cuesta, mañana puede costar un poquito menos.',
+  'Gracias por seguir apostando por ti.',
+  'Duerme un poco mejor esta noche: apaga la pantalla un rato antes. Tu mente lo agradece.',
+  'Rodéate hoy de algo que te dé calma: una planta, una foto, una persona.',
+];
+
+const FRASES_FAMILIA = [   // al apoderado de un menor
+  'Cada pequeño logro de {nino} merece celebrarse. Hoy, búsquenlo juntos.',
+  'Un abrazo largo hoy dice más que muchas palabras. Para {nino} y para usted.',
+  'Su paciencia es parte del avance de {nino}. Gracias por estar.',
+  'Hoy jueguen diez minutos sin pantallas. Es poco tiempo y deja mucho.',
+  'Cuidar a otros cansa: tómese también un momento para usted.',
+  'Nombrar las emociones ayuda: pregúntele hoy a {nino} cómo se sintió, y escúchelo sin apuro.',
+  'Las rutinas dan seguridad. Una pequeña rutina repetida hoy ya es un regalo para {nino}.',
+  'Los días difíciles también pasan. Lo que hacen en casa suma, aunque no se vea enseguida.',
+  'Reconózcale a {nino} un esfuerzo de hoy, no solo el resultado.',
+  'Leer un cuento juntos antes de dormir es un momento que {nino} recordará.',
+  'Usted no tiene que hacerlo perfecto: estar presente ya es muchísimo.',
+  'Hoy celebren algo pequeño en familia. Las pequeñas alegrías construyen confianza.',
+  'Cuando {nino} se frustre, respirar juntos tres veces puede ayudar a los dos.',
+  'Cada familia tiene su propio ritmo. El suyo está bien.',
+  'Pedir ayuda también enseña: {nino} aprende de lo que usted hace.',
+  'Un elogio sincero hoy puede cambiarle el día a {nino}.',
+  'Salgan a caminar un rato si pueden: moverse juntos también es conversar.',
+  'Gracias por confiar en nosotros para acompañar a {nino}.',
+  'Equivocarse en la crianza es parte de criar. Lo importante es volver a intentarlo con cariño.',
+  'Hoy pregúntele a {nino} qué fue lo mejor de su día. Y cuéntele el suyo.',
+  'Los límites con cariño también son amor. Usted lo está haciendo bien.',
+  'Duerman bien esta noche: el descanso ayuda a todos en casa.',
+  'Un momento de calma en familia, aunque sea corto, vale mucho.',
+  'Sus ganas de ayudar a {nino} ya son un gran paso.',
+  'Hoy dele a {nino} una tarea sencilla y celébrela cuando la cumpla.',
+  'Recuerde: avanzar despacio también es avanzar.',
+  'Cuídese usted también. Una familia descansada acompaña mejor.',
+  'Los pequeños cambios de cada día son los que más duran.',
+  'Escuchar sin corregir, solo escuchar, es un regalo para {nino}.',
+  'Gracias por cada día que acompaña a {nino} con paciencia.',
+  'Mañana es otra oportunidad. Hoy ya hicieron bastante.',
+  'Un chiste, una canción, una risa juntos: también es terapia.',
+];
+
+const FRASES_PROFESIONAL = [
+  'Lo que haces hoy en consulta puede ser lo que alguien recuerde por años. Gracias.',
+  'Cuidar a otros empieza por cuidarte. Date una pausa entre sesiones.',
+  'No todos los avances se ven en la sesión: muchos ocurren en casa, después.',
+  'Hoy celebra un pequeño progreso de algún paciente. Es también tuyo.',
+  'Escuchar con presencia es una de las cosas más difíciles y valiosas que existen.',
+  'Está bien no tener la respuesta en el momento. Supervisar y consultar también es buena práctica.',
+  'Tu formación constante se nota en cada caso. Sigue aprendiendo.',
+  'Un buen registro hoy le ahorra tiempo a tu yo de mañana.',
+  'Gracias por la paciencia con cada familia. Se nota.',
+  'Recuerda hidratarte y estirarte entre una sesión y otra.',
+  'El vínculo terapéutico se construye de a poco. Lo estás haciendo.',
+  'Hoy intenta cerrar el día dejando el trabajo en el consultorio.',
+  'Cada niño que se siente escuchado es un adulto más seguro mañana.',
+  'Tu calma le da seguridad a quien llega asustado.',
+  'Los días difíciles en consulta también enseñan. Compártelos con el equipo.',
+  'Gracias por sumar tu mirada al equipo MAGUSA.',
+  'La empatía cansa: recárgala con algo que disfrutes hoy.',
+  'Revisa tu agenda con tiempo: llegar tranquila también es atender mejor.',
+  'Una devolución clara a la familia vale tanto como la evaluación.',
+  'Tu ética profesional es la base de la confianza del centro. Gracias.',
+  'Hoy reconoce algo que hiciste bien esta semana.',
+  'Pide ayuda cuando la necesites: el equipo está para eso.',
+  'La constancia de cada sesión es lo que transforma.',
+  'Un caso complejo no es un fracaso: es una oportunidad para pensar con otros.',
+  'Gracias por hacer del centro un lugar seguro.',
+  'Hoy busca un momento de silencio para ti, aunque sea de cinco minutos.',
+  'Tus pacientes notan cuando te importa. Y se nota que te importa.',
+  'Cierra el día con una cosa que agradeces de tu trabajo.',
+  'Descansar bien también es parte de tu ética profesional.',
+  'Tu trabajo cambia historias, aunque no siempre lo veas.',
+  'Que hoy sea un buen día de consulta. Estamos contigo.',
+];
+
+const TEMA_DEL_MES = [
+  'Enero: un año nuevo para empezar con calma, sin prisas.',
+  'Febrero: un mes para cuidar los vínculos que nos hacen bien.',
+  'Marzo: vuelven las rutinas; que sean amables.',
+  'Abril: un buen mes para cultivar la paciencia.',
+  'Mayo: mes de agradecer a quienes nos cuidan.',
+  'Junio: a mitad de año, mirar lo avanzado también cuenta.',
+  'Julio: un respiro a mitad del camino.',
+  'Agosto: mes de sembrar hábitos pequeños.',
+  'Setiembre: llega la primavera; algo nuevo puede florecer.',
+  'Octubre: mes para hablar de salud mental sin miedo.',
+  'Noviembre: tiempo de reconocer el esfuerzo de todo el año.',
+  'Diciembre: cerrar el año con gratitud y descanso.',
+];
+
+function numeroDeLaPersona(id){
+  let h = 0;
+  for(const c of String(id||'')) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
+  return h;
+}
+function diaDelAnio(iso){
+  const d = new Date(iso + 'T12:00:00');
+  return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+}
+/* «Martes 17 de noviembre de 2026»: mayúscula solo al empezar. */
+function fechaDelMensaje(iso){
+  const f = fechaEnPalabras(iso) + ' de ' + iso.slice(0, 4);
+  return f.charAt(0).toUpperCase() + f.slice(1);
+}
+function fraseDelDia(lista, id, iso){
+  return lista[(diaDelAnio(iso) + numeroDeLaPersona(id)) % lista.length];
+}
+
+function mensajeDelDiaPaciente(p, iso){
+  const centro = (DB.centerInfo||{}).name || 'Centro Psicológico MAGUSA';
+  const fecha = fechaDelMensaje(iso);
+  const tema = TEMA_DEL_MES[Number(iso.slice(5,7)) - 1];
+  const pie = `\n\n💙 ${centro}\n(Si prefiere no recibir estos mensajes, respóndanos «no» y dejamos de enviarlos.)`;
+  if(p.isMinor){
+    const nino = nombreDePila(p.name);
+    return `Buenos días, ${nombreDePila(p.guardianName||'') || 'familia'} 🌞\n${fecha}\n\n`
+      + fraseDelDia(FRASES_FAMILIA, p.id, iso).replace(/\{nino\}/g, nino)
+      + `\n\n${tema}` + pie;
+  }
+  return `Buenos días, ${nombreDePila(p.name)} 🌞\n${fecha}\n\n`
+    + fraseDelDia(FRASES_PACIENTE, p.id, iso) + `\n\n${tema}` + pie;
+}
+
+function mensajeDelDiaProfesional(pr, iso){
+  const fecha = fechaDelMensaje(iso);
+  const nombre = nombreDePila(pr.name || professionalDisplayName(pr));
+  const hoy = (DB.appointments||[]).filter(a => a.professionalId === pr.id && a.date === iso
+    && a.status !== 'Cancelada').length;
+  return `Buenos días, ${nombre} 🌻\n${fecha}\n\n`
+    + fraseDelDia(FRASES_PROFESIONAL, pr.id, iso)
+    + (hoy ? `\n\nHoy tienes ${hoy} ${hoy===1?'atención':'atenciones'} en agenda. ¡Que te vaya muy bien!` : '')
+    + `\n\n— Equipo ${(DB.centerInfo||{}).name || 'MAGUSA'}`;
+}
+
+let fechaDeMensajes = null;
+
+function enviadosDe(iso){
+  try{ return new Set(JSON.parse(localStorage.getItem('mensajesDelDia_' + iso) || '[]')); }
+  catch(e){ return new Set(); }
+}
+function marcarMensajeEnviado(iso, id){
+  const s = enviadosDe(iso); s.add(id);
+  try{ localStorage.setItem('mensajesDelDia_' + iso, JSON.stringify([...s])); }catch(e){}
+  renderPanel();
+}
+
+/* A quién: los pacientes activos que vinieron en los últimos 60 días o
+   tienen una cita por delante. A quien dejó de venir hace meses, un
+   «buenos días» diario sin contexto le llega como publicidad. */
+function pacientesParaMensaje(iso){
+  const desde = fechaLocalISO(new Date(new Date(iso + 'T12:00:00') - 60 * 86400000));
+  const conCita = new Set((DB.appointments||[])
+    .filter(a => a.status !== 'Cancelada' && a.date >= desde).map(a => a.patientId));
+  return (DB.patients||[]).filter(p => p.active !== false && conCita.has(p.id));
+}
+
+function filaDeMensaje(id, nombre, rol, telefono, texto, iso, enviados){
+  const wa = waLink(telefono, texto);
+  const hecho = enviados.has(id);
+  return `<tr style="${hecho ? 'opacity:.55' : ''}">
+    <td><b>${esc(nombre)}</b><span class="sub">${esc(rol)}</span></td>
+    <td><details><summary class="hint">${esc(texto.split('\n')[3] || 'Ver mensaje')}</summary>
+      <p style="white-space:pre-wrap;font-size:13px;margin:6px 0">${esc(texto)}</p></details></td>
+    <td style="white-space:nowrap">${wa
+      ? `<a class="btn small ${hecho ? 'secondary' : ''}" href="${wa}" target="_blank" rel="noopener"
+           onclick="marcarMensajeEnviado('${iso}','${id}')">${hecho ? '✓ Enviado' : '📲 WhatsApp'}</a>`
+      : '<span class="hint">sin celular</span>'}
+      <button class="btn small secondary" onclick="copyToClipboard(${JSON.stringify(texto).replace(/"/g,'&quot;')}, this)">Copiar</button></td>
+  </tr>`;
+}
+
+function viewMensajesDelDia(){
+  const iso = fechaDeMensajes || fechaLocalISO();
+  const enviados = enviadosDe(iso);
+  const pacientes = pacientesParaMensaje(iso);
+  const filasP = pacientes.map(p => {
+    const destino = reminderRecipients(p).find(r => r.notify && r.phone);
+    return filaDeMensaje('p:' + p.id, p.name,
+      p.isMinor ? `a ${destino ? destino.name : 'su apoderado'}` : 'paciente',
+      destino ? destino.phone : '', mensajeDelDiaPaciente(p, iso), iso, enviados);
+  }).join('');
+  const verEquipo = puedo('ver.todo');
+  const equipo = verEquipo ? (DB.professionals||[]).filter(p => p.active !== false) : [];
+  const filasE = equipo.map(pr => filaDeMensaje('e:' + pr.id, pr.name || professionalDisplayName(pr),
+    'profesional', pr.phone || '', mensajeDelDiaProfesional(pr, iso), iso, enviados)).join('');
+  const total = pacientes.length + equipo.length;
+  const hechos = [...enviados].length;
+
+  return `<div class="sectiontitle"><h2>Mensajes del día</h2>
+      <input type="date" value="${iso}" style="width:auto"
+        onchange="fechaDeMensajes=this.value; renderPanel()"></div>
+    <p class="hint" style="margin-top:-6px">Un mensaje de ánimo distinto cada día para cada
+      persona, con la fecha. Revísalo antes de enviarlo. El envío es <b>uno por uno</b>:
+      WhatsApp no deja mandarlos solos sin su servicio pago para empresas.</p>
+    <div class="kpi-grid">
+      <div class="kpi ${hechos >= total && total ? 'ok' : 'warn'}"><div class="num">${hechos} / ${total}</div>
+        <div class="label">Enviados hoy en esta computadora</div></div>
+    </div>
+    <div class="card"><h3 style="margin-top:0">Pacientes (${pacientes.length})</h3>
+      <p class="hint" style="margin-top:-4px">Los que vinieron en los últimos 60 días o tienen
+        cita por delante. A un menor se le escribe a su apoderado.</p>
+      ${filasP ? `<div class="tablewrap"><table><tr><th>Para</th><th>Mensaje</th><th></th></tr>${filasP}</table></div>`
+               : '<div class="empty">No hay pacientes con atenciones recientes.</div>'}</div>
+    ${verEquipo ? `<div class="card"><h3 style="margin-top:0">Equipo (${equipo.length})</h3>
+      ${filasE ? `<div class="tablewrap"><table><tr><th>Para</th><th>Mensaje</th><th></th></tr>${filasE}</table></div>`
+               : '<div class="empty">No hay profesionales activos.</div>'}</div>` : ''}`;
+}
+
+/* «Mi ficha» es de quien entra con su cuenta y es profesional del centro:
+   ahí cambia sus datos y su horario cuando quiera, sin pedir un enlace. */
+function soyProfesionalConCuenta(){
+  if(STORAGE_MODE !== 'api' || !usuarioDelPanel) return false;
+  return (usuarioDelPanel.roles || []).includes('profesional');
+}
+
+function viewMiFicha(){
+  return `<div class="sectiontitle"><h2>Mi ficha</h2></div>
+    <p class="hint" style="margin-top:-6px">Tus datos, tu colegiatura, a dónde se te paga y,
+      sobre todo, <b>los días y horas en que puedes atender</b>: el centro te agenda dentro
+      de ese horario. Cámbialo cuando lo necesites.</p>
+    <iframe src="profesionales/actualizar.html?yo=1" title="Mi ficha"
+      style="width:100%;min-height:1500px;border:0;background:transparent"></iframe>`;
 }
 
 /* Lo que recibe el panel al entrar. Se guarda acá para no volver a
@@ -2853,6 +3145,8 @@ const TABS = [
   {id:'resumen', label:'Resumen', group:'Hoy'},
   {id:'alertas', label:'Alertas', group:'Hoy'},
   {id:'calendario', label:'Calendario', group:'Hoy'},
+  {id:'mensajes', label:'Mensajes del día', group:'Hoy'},
+  {id:'miFicha', label:'Mi ficha', group:'Hoy'},
   {id:'pacientes', label:'Pacientes', group:'Atención'},
   {id:'citas', label:'Citas', group:'Atención'},
   {id:'pruebas', label:'Pruebas psicológicas', group:'Atención'},
@@ -3003,6 +3297,8 @@ function renderPanel(){
     case 'calendario': p.innerHTML = viewCalendario(); break;
     case 'ideas': p.innerHTML = viewIdeas(); break;
     case 'historia': p.innerHTML = viewHistoria(); break;
+    case 'miFicha': p.innerHTML = viewMiFicha(); break;
+    case 'mensajes': p.innerHTML = viewMensajesDelDia(); break;
   }
   markScrollableTables();
   // Si hay una ventana de recordatorios abierta, se redibuja con lo recién
@@ -4439,6 +4735,222 @@ function pacientesConDeuda(){
     const s = computedPaymentStatus(p);
     return s !== 'Completo' && s !== 'Compartido';
   });
+}
+
+/* ============ PRIMERO SE PAGA, DESPUÉS SE ATIENDE (db/42) =============
+
+   «Deuda» acá NO es lo que falta del paquete: un paquete en cuotas que va
+   cubriendo lo atendido no es una deuda. Es lo que el paciente YA RECIBIÓ
+   y no pagó. Con eso, cerrarle otra atención exige que administración lo
+   autorice con un código.
+
+   La cuenta la hace solo quien ve los pagos (patientBalance es la que
+   vale), y su panel la publica en el servidor. La profesional no ve los
+   pagos: recibe el resultado ya hecho. Si lo calculara ella, sin pagos,
+   le saldría que todos deben el paquete entero. El candado de verdad
+   está en Citas::guardar(): esto es la pantalla que explica y pide el
+   código. */
+
+function deudaVencida(p){
+  if(!p) return 0;
+  if(esAcompanante(p)) return deudaVencida(titularDelPaquete(p));
+  const bal = patientBalance(p);
+  if(!(bal.saldo > 0)) return 0;
+  if(p.billingType === 'Individual') return bal.saldo;   // ya es lo atendido
+  const usadas = sesionesAtendidas(p)
+    + acompanantesDe(p.id).reduce((s, a) => s + sesionesAtendidas(a), 0);
+  const consumido = Math.min(precioDelPaquete(p), usadas * precioDeSesion(p));
+  return Math.min(bal.saldo, Math.max(0, Math.round((consumido - bal.paid) * 100) / 100));
+}
+
+let deudasDelServidor = {};   // {pacienteUid: {deuda, calculadoEn}}
+let deudasCalculadasEn = null;
+let temporizadorDeudas = null;
+
+function deudaParaAtender(p){
+  if(!p) return 0;
+  if(puedo('pagos.ver')) return deudaVencida(p);
+  const x = deudasDelServidor[p.id] || (esAcompanante(p) && deudasDelServidor[(titularDelPaquete(p)||{}).id]);
+  return x ? Number(x.deuda || 0) : 0;
+}
+
+/* Quien ve los pagos publica; quien no, lee. Se agrupa en un solo envío
+   aunque se guarden tres colecciones seguidas. */
+function actualizarDeudas(){
+  if(STORAGE_MODE !== 'api' || SOLO_PERSONAL) return;
+  clearTimeout(temporizadorDeudas);
+  temporizadorDeudas = setTimeout(async () => {
+    try{
+      if(puedo('pagos.ver') && puedo('ver.todo')){
+        const deudas = (DB.patients||[]).map(p => ({
+          id: p.id, deuda: deudaVencida(p),
+          saldo: esAcompanante(p) ? 0 : patientBalance(p).saldo,
+        })).filter(x => x.deuda > 0 || x.saldo > 0);
+        await fetch(`${API_URL}?accion=publicar_deudas`, {
+          method:'POST', credentials:'same-origin',
+          headers:{'Content-Type':'application/json'}, body: JSON.stringify({deudas}),
+        });
+      } else {
+        const j = await (await fetch(`${API_URL}?accion=deudas`, {credentials:'same-origin'})).json();
+        if(j.ok){
+          deudasDelServidor = j.deudas || {};
+          deudasCalculadasEn = j.calculadoEn || null;
+          if(currentTab === 'citas' || currentTab === 'resumen') renderPanel();
+        }
+      }
+    }catch(e){ /* sin servidor: la pantalla sigue, el candado está en la base */ }
+  }, 700);
+}
+
+/* El aviso que va en la cita, antes de atender. */
+function chipDeDeuda(p, a){
+  if(!p || !a || a.status === 'Completada' || a.status === 'Cancelada') return '';
+  const d = deudaParaAtender(p);
+  if(!(d > 0)) return '';
+  return `<br><span class="chip alert" title="Por sesiones que ya recibió y no se pagaron">⚠ Pago pendiente ${fmtMoney(d)}</span>
+    <br>${puedo('pagos.registrar') ? `<button class="btn small secondary" style="margin-top:3px"
+        onclick="darCodigoDeAtencion('${p.id}')">🔑 Código para atender</button> ` : ''}<button
+        class="btn small secondary" style="margin-top:3px"
+        onclick="recordatorioDeSaldo('${p.id}','${a.id}')">💬 Recordarle</button>`;
+}
+
+/* ¿Se puede cerrar esta atención? true = sí. */
+async function puedeAtenderPese(a){
+  const p = DB.patients.find(x => x.id === a.patientId);
+  const deuda = deudaParaAtender(p);
+  if(!(deuda > 0)) return true;
+  if(puedo('pagos.ver')){
+    // Administración es la que decide: se le avisa, no se le pide código.
+    return confirm(`${p.name} tiene un pago pendiente de ${fmtMoney(deuda)} por sesiones `
+      + `que ya recibió.\n\nLo que corresponde es regularizarlo antes de atender.\n\n`
+      + `¿Registrar la atención igual?`);
+  }
+  return pedirCodigoDeAtencion(a, p, deuda);
+}
+
+let resolverCodigo = null;
+function pedirCodigoDeAtencion(a, p, deuda){
+  return new Promise(res => {
+    resolverCodigo = res;
+    document.getElementById('accesoModal').classList.add('open');
+    document.getElementById('accesoContent').innerHTML = `
+      <h2 style="margin-top:0">⚠ Pago pendiente</h2>
+      <p><b>${esc(p.name)}</b> tiene un pago pendiente de <b>${fmtMoney(deuda)}</b>
+        por sesiones que ya recibió.</p>
+      <p>En el centro <b>primero se regulariza el pago y después se atiende</b>. Si el
+        paciente desea atenderse hoy y regularizar después, pide a administración el
+        <b>código de autorización</b> y escríbelo aquí.</p>
+      <div class="field"><label>Código de administración</label>
+        <input id="cod_atencion" inputmode="numeric" maxlength="6" autocomplete="off"
+               placeholder="6 números" style="font-size:20px;letter-spacing:4px;max-width:190px"
+               onkeydown="if(event.key==='Enter') enviarCodigoDeAtencion('${a.id}','${p.id}')"></div>
+      <div id="cod_error"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn" onclick="enviarCodigoDeAtencion('${a.id}','${p.id}')">Validar y atender</button>
+        <button class="btn secondary" onclick="cerrarCodigoDeAtencion(false)">No atender por ahora</button>
+      </div>
+      <details style="margin-top:14px"><summary>💬 Enviarle un recordatorio amable</summary>
+        ${cuerpoRecordatorioDeSaldo(p, deuda, a)}</details>
+      <p class="hint" style="margin-top:10px">El código vale solo hoy, para este paciente y
+        una sola atención. Queda anotado quién lo dio y quién lo usó.</p>`;
+    setTimeout(() => { const c = document.getElementById('cod_atencion'); if(c) c.focus(); }, 50);
+  });
+}
+
+function cerrarCodigoDeAtencion(ok){
+  document.getElementById('accesoModal').classList.remove('open');
+  const r = resolverCodigo; resolverCodigo = null;
+  if(r) r(ok);
+}
+
+async function enviarCodigoDeAtencion(citaId, pacienteId){
+  const codigo = (document.getElementById('cod_atencion').value || '').replace(/\D/g, '');
+  const err = document.getElementById('cod_error');
+  if(codigo.length !== 6){ err.innerHTML = '<p class="hint alert">El código tiene 6 números.</p>'; return; }
+  try{
+    const j = await (await fetch(`${API_URL}?accion=usar_autorizacion`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pacienteId, codigo, citaId}),
+    })).json();
+    if(!j.ok){ err.innerHTML = `<p class="hint alert">${esc(j.error || 'Ese código no sirve.')}</p>`; return; }
+    showToast('Código válido. Se registra la atención.');
+    cerrarCodigoDeAtencion(true);
+  }catch(e){
+    err.innerHTML = '<p class="hint alert">No se pudo conectar con el servidor.</p>';
+  }
+}
+
+/* Administración: el código para que la profesional pueda atender. */
+async function darCodigoDeAtencion(pacienteId){
+  const p = DB.patients.find(x => x.id === pacienteId);
+  if(!p) return;
+  const motivo = prompt(`Autorizar que ${p.name} se atienda hoy con pago pendiente `
+    + `(${fmtMoney(deudaParaAtender(p))}).\n\n¿Por qué? (opcional, queda anotado)\n`
+    + 'Ej: paga el viernes, lo conversó con Luis', '');
+  if(motivo === null) return;
+  try{
+    const j = await (await fetch(`${API_URL}?accion=autorizar_atencion`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pacienteId, motivo}),
+    })).json();
+    if(!j.ok){ alert(j.error || 'No se pudo generar el código.'); return; }
+    document.getElementById('accesoModal').classList.add('open');
+    document.getElementById('accesoContent').innerHTML = `
+      <h2 style="margin-top:0">Código para atender a ${esc(j.paciente)}</h2>
+      <p style="font-size:38px;font-weight:700;letter-spacing:8px;margin:14px 0">${esc(j.codigo)}</p>
+      <p>Díctaselo a la profesional. Vale <b>solo hoy</b>, para este paciente y para
+        <b>una</b> atención.</p>
+      <p class="hint">No se vuelve a mostrar: si se pierde, genera otro. Queda anotado que
+        lo diste tú y para quién.</p>`;
+  }catch(e){
+    alert('No se pudo conectar con el servidor.');
+  }
+}
+
+/* El recordatorio de pago. El tema es delicado: el mensaje saluda,
+   dice el monto una sola vez, no habla de «deuda» ni de «atraso», ofrece
+   conversarlo y no amenaza con nada. Se puede editar antes de enviarlo. */
+function mensajeDeSaldoCortes(p, deuda, cita){
+  const {greetName, mentionName} = greetingFor(p);
+  const centro = (DB.centerInfo||{}).name || 'Centro Psicológico MAGUSA';
+  const de = mentionName ? ` de ${nombreDePila(mentionName)}` : '';
+  const antes = cita && cita.date
+    ? `, de ser posible antes de la próxima sesión${de} (${fechaEnPalabras(cita.date)})` : '';
+  const medios = String((DB.centerInfo||{}).paymentMethods || '').trim();
+  return `Hola ${nombreDePila(greetName) || ''}, le saludamos con mucho cariño desde ${centro}. 🌱\n\n`
+    + `Le escribimos con todo respeto para recordarle que hay un saldo pendiente de `
+    + `${fmtMoney(deuda)} por las sesiones${de} ya realizadas.\n\n`
+    + `Para que el proceso continúe sin interrupciones, le agradeceríamos regularizarlo${antes}. `
+    + `Si necesita conversarlo o acordar una fecha, con gusto lo vemos juntos: basta con `
+    + `responder este mensaje.`
+    + (medios ? `\n\nMedios de pago:\n${medios}` : '')
+    + `\n\nGracias por su confianza. 💙`;
+}
+
+function cuerpoRecordatorioDeSaldo(p, deuda, cita){
+  const texto = mensajeDeSaldoCortes(p, deuda, cita);
+  const id = 'rs_' + Math.random().toString(36).slice(2, 8);
+  const destinos = reminderRecipients(p).filter(r => r.notify && r.phone);
+  return `<textarea id="${id}" rows="9" style="width:100%;font-size:13px;margin-top:8px">${esc(texto)}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      ${destinos.map(r => `<a class="btn small" target="_blank" rel="noopener"
+          onclick="this.href=waLink('${esc(r.phone)}', document.getElementById('${id}').value)"
+          href="#">WhatsApp a ${esc(nombreDePila(r.name))}</a>`).join('')}
+      <button class="btn small secondary"
+        onclick="copyToClipboard(document.getElementById('${id}').value, this)">Copiar</button>
+    </div>
+    ${destinos.length ? '' : '<p class="hint">No tiene un celular para avisos en su ficha: copia el mensaje.</p>'}`;
+}
+
+function recordatorioDeSaldo(pacienteId, citaId){
+  const p = DB.patients.find(x => x.id === pacienteId);
+  if(!p) return;
+  const cita = (DB.appointments||[]).find(a => a.id === citaId);
+  document.getElementById('accesoModal').classList.add('open');
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">Recordatorio de pago · ${esc(p.name)}</h2>
+    <p class="hint">Revísalo antes de enviarlo: puedes cambiar lo que quieras.</p>
+    ${cuerpoRecordatorioDeSaldo(p, deudaParaAtender(p), cita)}`;
 }
 
 /* Genera enlaces listos para enviar por WhatsApp o correo con un clic (no hay envío 100% automático
@@ -8199,7 +8711,7 @@ function filaDeCita(a, grupo){
          ).join(' · '))}">Movida ${reprogramacionesDe(a).length}×</span>
          <br><span class="sub">antes: ${esc(reprogramacionesDe(a)[0].deFecha)} ${
            esc(reprogramacionesDe(a)[0].deHora||'')}</span>` : ''}</td>
-    <td>${findName(DB.patients,a.patientId)}${patient&&patient.isMinor?`<br><span class="hint">apoderado: ${patient.guardianName||'—'}</span>`:''}${
+    <td>${findName(DB.patients,a.patientId)}${patient&&patient.isMinor?`<br><span class="hint">apoderado: ${patient.guardianName||'—'}</span>`:''}${chipDeDeuda(patient, a)}${
       esSesionConjunta(a)? `<br><span class="chip neutral">Sesión conjunta</span>
         <span class="hint">con ${participantesDeCita(a).map(id=>esc(findName(DB.patients,id))).join(', ')}</span>
         <span class="sub">${participantesDeCita(a).every(id=>mismoPaquete(id, a.patientId))
@@ -9625,6 +10137,13 @@ async function confirmReschedule(){
 async function changeStatus(id,status){
   const appt = DB.appointments.find(a=>a.id===id);
   if(!appt) return;
+  // Primero se paga y después se atiende: con pago pendiente, cerrar la
+  // atención pide el código de administración (o, a quien ve los pagos,
+  // una confirmación). El servidor lo vuelve a comprobar.
+  if(status==='Completada' && appt.status!=='Completada' && !(await puedeAtenderPese(appt))){
+    renderPanel();
+    return;
+  }
   appt.status = status;
   appt.countedSession = (status==='Completada');
   DB.appointments = DB.appointments.map(a=>a.id===id? appt : a);
@@ -10377,14 +10896,15 @@ function viewProfesionales(){
           : ''}
       </td>
       <td>${pr.birthday? fmtBirthday(pr.birthday):'—'}</td>
-      <td>
+      <td><div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;width:250px;white-space:normal">
         <button class="btn small" onclick="abrirRolProfesional('${pr.id}')">📋 Enviarle su rol</button>
         <button class="btn small secondary" onclick="showAvailability('${pr.id}')">📅 Ver disponibilidad</button>
         <button class="btn small secondary" onclick="editProf('${pr.id}')">Editar</button>
         ${botonDeAcceso(pr.id, 'professionals')}
+        ${botonDeFichaPropia(pr.id)}
         <button class="btn small secondary" onclick="toggleActive('professionals','${pr.id}')">${pr.active===false?'Habilitar':'Inhabilitar'}</button>
         <button class="btn small danger" onclick="deleteProf('${pr.id}')">Eliminar</button>
-      </td>
+      </div></td>
     </tr>`;
   }).join('');
   const usageRows = DB.roomUsage.filter(u=>u.date.slice(0,7)===mesActual).sort((a,b)=>b.date.localeCompare(a.date)).map(u=>{
@@ -12064,6 +12584,8 @@ const QUE_HACE_EL_PERMISO = {
   'config.editar':        'Cambiar los datos y la configuración del centro',
   'auditoria.ver':        'Ver quién hizo qué en el sistema',
   'backup.exportar':      'Descargar la copia de seguridad',
+  'ver.todo':             'Ver los pacientes y la agenda de TODO el centro, no solo los suyos',
+  'bajas.ejecutar':       'Aprobar las eliminaciones que piden los demás',
 };
 
 const NOMBRE_DEL_MODULO = {
@@ -12073,6 +12595,9 @@ const NOMBRE_DEL_MODULO = {
   talleres:'Talleres', profesionales:'Equipo', practicantes:'Equipo',
   usuarios:'Administración', config:'Administración', auditoria:'Administración',
   backup:'Administración',
+  // Los módulos tal como los guarda la base.
+  agenda:'Agenda', clinico:'Historia clínica', equipo:'Equipo',
+  finanzas:'Dinero', sistema:'Administración',
 };
 
 async function cargarPerfiles(forzar){
@@ -12308,7 +12833,11 @@ function viewAccesos(){
           : '<span class="hint">—</span>'}</td>
       <td><span class="chip ${e.clase}">${e.texto}</span></td>
       <td>${u
-        ? `<span class="sub">${esc(ROL_EXPLICADO[rolActual]||rolActual||'—')}</span>`
+        ? `<span class="sub">${esc(ROL_EXPLICADO[rolActual]||rolActual||'—')}</span>${
+            (u.permisosAgregados||u.permisosQuitados)
+              ? `<span class="chip warn" title="Tiene permisos ajustados solo para esta persona">${
+                  u.permisosAgregados? '+'+u.permisosAgregados : ''}${u.permisosAgregados&&u.permisosQuitados?' / ':''}${
+                  u.permisosQuitados? '−'+u.permisosQuitados : ''} a mano</span>` : ''}`
         : `<span class="hint">le tocaría: ${esc((rolesDelSistema.find(r=>r.clave===g.rolSugerido)||{}).nombre || g.rolSugerido)}</span>`}</td>
       <td style="white-space:nowrap">
         ${u
@@ -12482,6 +13011,124 @@ async function verAcceso(personaId, coleccion){
   const persona = (DB[coleccion]||[]).find(p => p.id === personaId);
   if(!persona){ caja.innerHTML = `<p class="hint alert">No encuentro a esa persona.</p>`; return; }
   caja.innerHTML = cuerpoDeAcceso(persona, coleccion);
+  pintarPermisosDeAcceso();
+}
+
+/* ================= LOS PERMISOS DE CADA PERSONA ======================
+
+   El perfil (Profesional, Caja…) es la base, y lo comparten todas las
+   que lo tienen. Encima, a cada persona se le puede agregar o quitar un
+   permiso suelto sin inventar un perfil para ella sola (db/41). La
+   casilla muestra lo que de verdad puede hacer, y al lado se dice de
+   dónde sale: de su perfil, agregado solo a ella o quitado solo a ella.
+   El servidor es el que manda: esto solo arma lo que se le pide. */
+
+let permisosDeAcceso = null;  // {id, soyYo, esAdmin, deRol:Set, marcados:Set, original:Set}
+
+async function pintarPermisosDeAcceso(){
+  const caja = document.getElementById('ac_permisos');
+  if(!caja) return;
+  const id = Number(caja.dataset.usuario);
+  await cargarPerfiles();
+  if(!(catalogoPermisos||[]).length){
+    caja.innerHTML = `<p class="hint">No se pudo leer la lista de permisos.</p>`; return;
+  }
+  try{
+    const j = await (await fetch(`${API_URL}?accion=permisos_de_usuario&id=${id}`,
+                                 {credentials:'same-origin'})).json();
+    if(!j.ok) throw new Error(j.error || 'No se pudieron leer sus permisos.');
+    const u = (DB.usuarios||[]).find(x => x.id === id) || {};
+    const quitados = new Set(j.quitados||[]);
+    const marcados = new Set([...(j.deSusPerfiles||[]), ...(j.agregados||[])]
+                               .filter(c => !quitados.has(c)));
+    permisosDeAcceso = {id, soyYo:!!u.soyYo, esAdmin:(u.roles||[]).includes('admin'),
+                        deRol:new Set(j.deSusPerfiles||[]), marcados, original:new Set(marcados)};
+    caja.innerHTML = cuerpoPermisosDeAcceso();
+  }catch(e){
+    caja.innerHTML = `<p class="hint alert">${esc(e.message || 'No se pudieron leer sus permisos.')}</p>`;
+  }
+}
+
+function cuerpoPermisosDeAcceso(){
+  const p = permisosDeAcceso;
+  const porModulo = {};
+  (catalogoPermisos||[]).forEach(x => {
+    const g = NOMBRE_DEL_MODULO[x.modulo] || x.modulo;
+    (porModulo[g] = porModulo[g] || []).push(x.clave);
+  });
+  const agregados = [...p.marcados].filter(c => !p.deRol.has(c)).length;
+  const quitados  = [...p.deRol].filter(c => !p.marcados.has(c)).length;
+  const cambio    = p.marcados.size !== p.original.size
+                 || [...p.marcados].some(c => !p.original.has(c));
+
+  const grupos = Object.entries(porModulo).map(([grupo, claves]) => `
+    <div style="margin:8px 0">
+      <b style="font-size:13px">${esc(grupo)}</b>
+      ${claves.map(c => {
+        const fijo = p.soyYo || (p.esAdmin && (c === 'usuarios.editar' || c === 'config.editar'));
+        const tiene = p.marcados.has(c), deRol = p.deRol.has(c);
+        const origen = tiene && deRol   ? '<span class="hint"> · por su perfil</span>'
+                     : tiene && !deRol  ? ' <span class="chip ok">agregado solo a esta persona</span>'
+                     : !tiene && deRol  ? ' <span class="chip warn">quitado solo a esta persona</span>'
+                     : '';
+        return `<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0;
+                              cursor:${fijo?'not-allowed':'pointer'}">
+          <input type="checkbox" ${tiene?'checked':''} ${fijo?'disabled':''}
+                 onchange="marcarPermisoDeAcceso('${esc(c)}', this.checked)">
+          <span>${esc(QUE_HACE_EL_PERMISO[c] || c)}${origen}</span></label>`;
+      }).join('')}
+    </div>`).join('');
+
+  return `<div class="card" style="margin:0;background:var(--surface-alt)">
+    <h3 style="margin:0 0 4px">Lo que puede hacer
+      <span class="hint">· ${p.marcados.size} permisos${agregados||quitados
+        ? ` (${agregados? agregados+' agregado'+(agregados>1?'s':'') : ''}${agregados&&quitados?', ':''}${quitados? quitados+' quitado'+(quitados>1?'s':'') : ''} a mano)`
+        : ', todos de su perfil'}</span></h3>
+    <p class="hint" style="margin:0 0 6px">Activa o desactiva cada permiso solo para esta
+      persona. Lo que no toques sigue a su perfil: si mañana cambias el perfil, le llega igual.</p>
+    ${p.soyYo ? '<p class="hint alert">Son tus propios permisos: los tiene que cambiar otro administrador.</p>' : ''}
+    ${grupos}
+    ${p.soyYo ? '' : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" ${cambio?'':'disabled'} onclick="guardarPermisosDeAcceso()">Guardar sus permisos</button>
+      ${agregados||quitados ? `<button class="btn secondary" onclick="volverAlPerfil()">Dejarle solo lo de su perfil</button>` : ''}
+      ${cambio ? `<button class="btn secondary" onclick="pintarPermisosDeAcceso()">Deshacer</button>` : ''}
+    </div>`}
+  </div>`;
+}
+
+function marcarPermisoDeAcceso(clave, puesto){
+  const p = permisosDeAcceso; if(!p) return;
+  if(puesto) p.marcados.add(clave); else p.marcados.delete(clave);
+  document.getElementById('ac_permisos').innerHTML = cuerpoPermisosDeAcceso();
+}
+
+function volverAlPerfil(){
+  const p = permisosDeAcceso; if(!p) return;
+  p.marcados = new Set(p.deRol);
+  if(p.esAdmin){ p.marcados.add('usuarios.editar'); p.marcados.add('config.editar'); }
+  document.getElementById('ac_permisos').innerHTML = cuerpoPermisosDeAcceso();
+}
+
+async function guardarPermisosDeAcceso(){
+  const p = permisosDeAcceso; if(!p) return;
+  const nuevos = [...p.marcados].filter(c => !p.original.has(c));
+  if(nuevos.includes('ver.todo') && !confirm('Le vas a dar «ver todo el centro».\n\n'
+    + 'Va a poder ver los pacientes y las citas de las demás profesionales, y si '
+    + 'además tiene la historia clínica, también sus historias.\n\n¿Seguro?')) return;
+  try{
+    const r = await fetch(`${API_URL}?accion=guardar_permisos_usuario`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({id:p.id, permisos:[...p.marcados]})
+    });
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error || 'No se pudo guardar.');
+    DB.usuarios = await getColl('usuarios', []);
+    showToast('Permisos guardados. Los ve la próxima vez que abra el panel.');
+    await pintarPermisosDeAcceso();
+    renderPanel();
+  }catch(e){
+    alert(e.message || 'No se pudieron guardar los permisos.');
+  }
 }
 
 function cuerpoDeAcceso(persona, coleccion){
@@ -12541,6 +13188,9 @@ function cuerpoDeAcceso(persona, coleccion){
       <p class="hint" style="margin-top:4px">${ROL_EXPLICADO[(u.roles||[])[0]]||''}</p>
       ${u.soyYo? '<p class="hint">Es tu propia cuenta: no puedes cambiarte el rol a ti mismo.</p>':''}
     </div>
+
+    <div id="ac_permisos" data-usuario="${u.id}" style="margin-top:14px">
+      <p class="hint">Cargando lo que puede hacer…</p></div>
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
       <button class="btn secondary" onclick="reiniciarClaveAcceso(${u.id}, '${esc(u.usuario)}', '${persona.id}', '${coleccion}')">
@@ -12674,6 +13324,83 @@ async function reiniciarClaveAcceso(id, usuario, personaId, coleccion){
    Registrarse NO da acceso al sistema: deja una ficha, nada más. La
    cuenta con usuario y clave es otra cosa y se da desde Accesos.
 */
+
+/* ============ LA PROFESIONAL COMPLETA SU PROPIA FICHA ================
+
+   Un enlace que se le manda por WhatsApp: abre su ficha ya llena con lo
+   que el centro tiene, y ella corrige o completa sus datos, su
+   colegiatura, a dónde se le paga y —lo que más falta hace— los días y
+   horas en que puede atender. Sirve una vez y vence. No toca su nombre,
+   su DNI, lo que se le paga ni su acceso (ver EnlacesProfesional.php). */
+
+let enlacesDeFicha = null;   // {personaUid: {estado, usadoEn, abiertoEn, comentario}}
+
+const ESTADO_ENLACE_FICHA = {
+  enviado:     {texto:'enlace enviado, sin abrir', clase:'warn'},
+  abierto:     {texto:'abrió el enlace, no lo envió', clase:'warn'},
+  actualizado: {texto:'actualizó su ficha', clase:'ok'},
+  vencido:     {texto:'el enlace venció', clase:'neutral'},
+  anulado:     {texto:'enlace anulado', clase:'neutral'},
+};
+
+async function cargarEnlacesDeFicha(){
+  enlacesDeFicha = enlacesDeFicha || {};
+  try{
+    const j = await (await fetch(`${API_URL}?accion=enlaces_profesional`,
+                                 {credentials:'same-origin'})).json();
+    if(j.ok){ enlacesDeFicha = j.enlaces || {}; renderPanel(); }
+  }catch(e){ /* sin servidor no hay enlaces que mostrar */ }
+}
+
+function botonDeFichaPropia(personaId){
+  if(STORAGE_MODE !== 'api' || !puedo('profesionales.editar')) return '';
+  if(enlacesDeFicha === null) cargarEnlacesDeFicha();
+  const e = (enlacesDeFicha||{})[personaId];
+  const est = e && ESTADO_ENLACE_FICHA[e.estado];
+  return `<button class="btn small secondary" onclick="enlaceDeFichaPropia('${personaId}')"
+      title="Un enlace para que ella misma complete sus datos y su horario">📝 Que complete su ficha</button>
+    ${est ? `<span class="chip ${est.clase}" title="${esc(e.comentario ? 'Escribió: ' + e.comentario : '')}">${est.texto}${
+      e.estado==='actualizado' && e.usadoEn ? ' el ' + String(e.usadoEn).slice(0,10) : ''}${
+      e.comentario ? ' 💬' : ''}</span>` : ''}`;
+}
+
+async function enlaceDeFichaPropia(personaId){
+  const pr = (DB.professionals||[]).find(p => p.id === personaId);
+  if(!pr) return;
+  const nombre = pr.name || professionalDisplayName(pr);
+  const previo = (enlacesDeFicha||{})[personaId];
+  const vivo = previo && (previo.estado === 'enviado' || previo.estado === 'abierto');
+  if(!confirm(`Generar un enlace para que ${nombre} complete su ficha.\n\n`
+    + 'Va a ver lo que el centro tiene de ella y podrá corregir sus datos, su '
+    + 'colegiatura, a dónde se le paga y sus horarios disponibles. No puede tocar '
+    + 'su nombre, su DNI, lo que se le paga ni su acceso.\n\n'
+    + 'Sirve una vez y vence en 7 días.'
+    + (vivo ? '\n\nYa tiene un enlace sin usar: ese deja de servir.' : '')
+    + '\n\n¿Lo genero?')) return;
+  try{
+    const r = await fetch(`${API_URL}?accion=enlace_profesional`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({personaId, dias:7})
+    });
+    const j = await r.json();
+    if(!j.ok){ alert(j.error || 'No se pudo generar el enlace.'); return; }
+    const url = `${baseDelSistema()}/profesionales/actualizar.html?t=${j.token}`;
+    const centro = (DB.centerInfo||{}).name || 'el Centro Psicológico MAGUSA';
+    const texto = `Hola ${String(nombre).split(' ')[0]}, te escribo de ${centro}.\n\n`
+      + `Para tener tu ficha al día, entra a este enlace y revisa tus datos. `
+      + `Lo más importante: marca los días y horas en que puedes atender, `
+      + `que es lo que usamos para agendarte.\n\n${url}\n\n`
+      + `Es personal, sirve una sola vez y está disponible por ${j.dias} días.`
+      + (enlaceSirveAfuera() ? '' : '\n\n(OJO: este enlace apunta a esta computadora y no le va a abrir '
+         + 'desde su celular. Pon la dirección pública en Datos del centro antes de enviarlo.)');
+    abrirEnvioDeTexto(`Enlace para la ficha de ${nombre}`, texto,
+      [{name:nombre, role:'Profesional', phone:pr.phone||'', email:pr.email||''}],
+      'Completa tu ficha en el centro');
+    cargarEnlacesDeFicha();
+  }catch(e){
+    alert('No se pudo conectar con el servidor.');
+  }
+}
 
 let ultimaInvitacion = null;
 
@@ -27854,7 +28581,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-11-14e · la psicologa ve lo suyo y nada de plata';
+const PANEL_VERSION = 'v2026-11-17a · permisos por persona, mi ficha, cobro antes de atender';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

@@ -264,6 +264,149 @@ try {
                 ['clave' => $d['clave'] ?? ''], 'roles');
             Http::ok(['roles' => \Centro\Repos\Usuarios::roles()]);
 
+        /* Los permisos de UNA persona: lo que trae su perfil, lo que se le
+           agregó y lo que se le quitó (db/41). Los candados —no tocarse a
+           uno mismo, no quitarle al administrador sus llaves— viven en el
+           repositorio, no acá. */
+        case 'permisos_de_usuario':
+        case 'guardar_permisos_usuario':
+            Auth::exigir();
+            if (!Auth::puede('usuarios.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(),
+                    ['accion' => $accion], 'usuarios');
+                Http::error('Solo quien administra el equipo puede ver o cambiar permisos.', 403);
+            }
+            try {
+                if ($accion === 'permisos_de_usuario') {
+                    Http::ok(\Centro\Repos\Usuarios::permisosDe((int) ($_GET['id'] ?? 0)));
+                }
+                if (Http::metodo() !== 'POST') {
+                    Http::error('Método no permitido.', 405);
+                }
+                $c = Http::cuerpo();
+                Http::ok(\Centro\Repos\Usuarios::guardarPermisosDe(
+                    (int) ($c['id'] ?? 0),
+                    is_array($c['permisos'] ?? null) ? $c['permisos'] : []
+                ));
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+
+        /* ---- Primero se paga, después se atiende (db/42) ---- */
+
+        // El panel de quien ve los pagos publica la deuda de cada paciente,
+        // calculada con patientBalance(), que es la cuenta que vale.
+        case 'publicar_deudas':
+            Auth::exigir();
+            if (Http::metodo() !== 'POST' || !Auth::puede('pagos.ver')) {
+                Http::error('Solo quien ve los pagos puede publicar las deudas.', 403);
+            }
+            $c = Http::cuerpo();
+            try {
+                $n = \Centro\Repos\Deudas::publicar(is_array($c['deudas'] ?? null) ? $c['deudas'] : []);
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+            Http::ok(['conDeuda' => $n]);
+
+        case 'deudas':
+            Auth::exigir();
+            if (!Auth::puede('citas.ver')) {
+                Http::error('No tienes acceso a la agenda.', 403);
+            }
+            Http::ok(\Centro\Repos\Deudas::visibles());
+
+        // Administración da el código para atender a un paciente que debe.
+        case 'autorizar_atencion':
+            Auth::exigir();
+            if (Http::metodo() !== 'POST' || !Auth::puede('pagos.registrar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['accion' => $accion], 'citas');
+                Http::error('Solo administración o caja pueden autorizar una atención con deuda.', 403);
+            }
+            $c = Http::cuerpo();
+            try {
+                Http::ok(\Centro\Repos\Deudas::autorizar(
+                    (string) ($c['pacienteId'] ?? ''), (string) ($c['motivo'] ?? '')
+                ));
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+
+        // La profesional escribe el código que le dictaron.
+        case 'usar_autorizacion':
+            Auth::exigir();
+            if (Http::metodo() !== 'POST' || !Auth::puede('citas.editar')) {
+                Http::error('No puedes cerrar atenciones.', 403);
+            }
+            $c = Http::cuerpo();
+            try {
+                \Centro\Repos\Deudas::usar(
+                    (string) ($c['pacienteId'] ?? ''),
+                    (string) ($c['codigo'] ?? ''),
+                    (string) ($c['citaId'] ?? '')
+                );
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+            Http::ok([]);
+
+        /* ---- Mi ficha: la profesional, dentro de su cuenta ---- */
+        case 'mi_ficha':
+        case 'guardar_mi_ficha':
+            Auth::exigir();
+            $pid = Auth::personaId();
+            if ($pid === null || Database::valor(
+                'SELECT 1 FROM profesionales WHERE persona_id = ?', [$pid]) === null) {
+                Http::error('Esta cuenta no es de una profesional del centro.', 403);
+            }
+            if ($accion === 'mi_ficha') {
+                Http::ok([
+                    'centro' => (string) (Database::valor(
+                        'SELECT COALESCE(NULLIF(nombre_comercial, ""), razon_social)
+                           FROM centro_config WHERE id = 1') ?? 'Centro Psicológico'),
+                    'ficha'  => \Centro\Repos\EnlacesProfesional::ficha($pid),
+                ]);
+            }
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            try {
+                Database::transaccion(static function () use ($pid): void {
+                    \Centro\Repos\EnlacesProfesional::guardarFicha($pid, Http::cuerpo());
+                });
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+            Http::ok(['nombre' => (string) Database::valor(
+                'SELECT nombre_completo FROM personas WHERE id = ?', [$pid])]);
+
+        /* El enlace con el que una profesional completa su ficha y su
+           horario. La clave se devuelve una sola vez. */
+        case 'enlace_profesional':
+        case 'enlaces_profesional':
+            Auth::exigir();
+            if (!Auth::puede('profesionales.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(),
+                    ['accion' => $accion], 'profesionales');
+                Http::error('No tienes permiso para tocar las fichas del equipo.', 403);
+            }
+            if ($accion === 'enlaces_profesional') {
+                Http::ok(['enlaces' => \Centro\Repos\EnlacesProfesional::ultimos()]);
+            }
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            $c = Http::cuerpo();
+            try {
+                Http::ok(\Centro\Repos\EnlacesProfesional::generar(
+                    (string) ($c['personaId'] ?? ''),
+                    (int) ($c['dias'] ?? 7),
+                    (string) ($c['mensaje'] ?? '')
+                ));
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+
         case 'invitar_practicante':
             // Genera el enlace con el que un practicante llena su ficha.
             // La clave se devuelve una sola vez: después queda su hash.
@@ -650,6 +793,8 @@ try {
         default:
             Http::error('Acción desconocida: ' . $accion, 404);
     }
+} catch (\Centro\AvisoAlUsuario $e) {
+    Http::error($e->getMessage(), 409, ['aviso' => true]);
 } catch (\Centro\VaciadoSospechoso $e) {
     // Esto no es un error interno: es un aviso para quien está delante
     // de la pantalla, y tiene que leerlo tal cual, con debug o sin él.

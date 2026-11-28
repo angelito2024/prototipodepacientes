@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>Mi ficha profesional</title>
+<style>
+  :root{
+    --tinta:#1f2430; --suave:#5b6577; --linea:#e2e6ee; --fondo:#f4f6fa;
+    --papel:#fff; --acento:#2f6f4f; --acento2:#e8f2ec; --alerta:#a3381f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--fondo);color:var(--tinta);
+       font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       -webkit-text-size-adjust:100%}
+  .caja{max-width:640px;margin:0 auto;padding:0 16px 60px}
+  header{background:var(--papel);border-bottom:1px solid var(--linea)}
+  .cabecera{max-width:640px;margin:0 auto;padding:16px}
+  .titulo{font-size:19px;font-weight:700;margin:0}
+  .sub{font-size:13px;color:var(--suave);margin:4px 0 0}
+  .tarjeta{background:var(--papel);border:1px solid var(--linea);border-radius:12px;
+           padding:16px 18px;margin:16px 0}
+  .tarjeta h2{font-size:16px;margin:0 0 4px}
+  .tarjeta p.pista{margin:0 0 14px;font-size:13.5px;color:var(--suave)}
+  .nota{background:var(--acento2);border:1px solid #c9e0d4;border-radius:12px;
+        padding:14px 16px;margin:16px 0}
+  .nota p{margin:0;font-size:15px;white-space:pre-wrap}
+  label{display:block;font-size:13px;font-weight:600;margin:14px 0 4px}
+  label .opt{font-weight:400;color:var(--suave)}
+  input,select,textarea{width:100%;font:inherit;padding:10px 12px;border-radius:9px;
+       border:1.5px solid var(--linea);background:var(--papel);color:var(--tinta)}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acento)}
+  input[readonly]{background:var(--fondo);color:var(--suave)}
+  .fila{display:flex;gap:12px;flex-wrap:wrap}
+  .fila > div{flex:1;min-width:150px}
+  .ayuda{font-size:12.5px;color:var(--suave);margin:4px 0 0}
+  table{width:100%;border-collapse:collapse;margin-top:6px}
+  th{font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;
+     color:var(--suave);text-align:left;padding:6px;font-weight:700}
+  td{padding:6px;border-top:1px solid var(--linea);vertical-align:middle}
+  td.dia{font-size:14px;white-space:nowrap}
+  td input[type=time]{padding:7px 8px}
+  td input[type=checkbox]{width:20px;height:20px;accent-color:var(--acento)}
+  tr.off td input[type=time]{opacity:.45}
+  button{font:inherit;font-weight:600;border-radius:9px;
+       border:1.5px solid var(--acento);background:var(--acento);color:#fff;
+       padding:12px 18px;cursor:pointer;width:100%;margin-top:18px}
+  button[disabled]{opacity:.55;cursor:default}
+  .aviso{background:#fdf3ef;border:1px solid #e7c3b6;color:var(--alerta);
+         border-radius:10px;padding:14px 16px;margin:16px 0;font-size:15px}
+  .listo{background:var(--acento2);border:1px solid #c9e0d4;border-radius:12px;
+         padding:22px 18px;margin:16px 0;text-align:center}
+  .listo .tic{font-size:34px;line-height:1}
+  .listo h2{margin:8px 0 6px;font-size:18px}
+  .listo p{margin:0;font-size:14.5px;color:#39404f}
+  .pie{text-align:center;font-size:12.5px;color:var(--suave);margin-top:28px;padding:0 8px}
+  @media (max-width:430px){ th.h-hora{display:none} td.dia{font-size:13px} }
+  /* Dentro del panel ya hay encabezado: este sobra. */
+  .dentro header{display:none}
+  .dentro body{background:transparent}
+</style>
+</head>
+<body>
+<header><div class="cabecera">
+  <p class="titulo" id="titulo">Cargando…</p>
+  <p class="sub" id="sub"></p>
+</div></header>
+<div class="caja" id="caja"></div>
+
+<script>
+const API = '../api/profesional.php';
+const token = new URLSearchParams(location.search).get('t') || '';
+/* ?yo=1: la abre la profesional dentro de su cuenta («Mi ficha»). No hay
+   enlace ni vencimiento: la llave es su sesión, y puede volver cuando
+   quiera a cambiar su horario. */
+const YO = new URLSearchParams(location.search).get('yo') === '1';
+const URL_ABRIR   = () => YO ? '../api/index.php?accion=mi_ficha'
+                             : API + '?accion=abrir&t=' + encodeURIComponent(token);
+const URL_GUARDAR = () => YO ? '../api/index.php?accion=guardar_mi_ficha'
+                             : API + '?accion=guardar&t=' + encodeURIComponent(token);
+if(YO) document.documentElement.classList.add('dentro');
+const DIAS = ['Lunes','Martes','Miercoles','Jueves','Viernes','Sabado','Domingo'];
+const ROTULO = {Miercoles:'Miércoles', Sabado:'Sábado'};
+const $ = id => document.getElementById(id);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function aviso(t){ $('caja').innerHTML = '<div class="aviso">' + esc(t) + '</div>'; }
+
+async function abrir(){
+  if(!token && !YO){ $('titulo').textContent = 'Enlace incompleto';
+    aviso('Falta la clave del enlace. Ábrelo tal como te lo mandaron, completo.'); return; }
+  let r;
+  try{ r = await (await fetch(URL_ABRIR(), {credentials:'same-origin'})).json(); }
+  catch(e){ $('titulo').textContent = 'Sin conexión';
+    aviso('No se pudo conectar. Revisa tu internet y vuelve a intentarlo.'); return; }
+  if(!r.ok){ $('titulo').textContent = 'Enlace no disponible';
+    aviso(r.error || 'Este enlace no se puede abrir.'); return; }
+  $('titulo').textContent = r.centro || 'Centro Psicológico';
+  $('sub').textContent = 'Mi ficha profesional';
+  pintar(r);
+}
+
+function campo(id, rotulo, valor, extra){
+  return `<label for="${id}">${rotulo}</label>
+    <input id="${id}" value="${esc(valor)}" ${extra||''}>`;
+}
+
+function pintar(r){
+  const f = r.ficha || {};
+  const vence = r.expira ? new Date(r.expira.replace(' ','T')) : null;
+  const h = f.horario || {};
+  $('caja').innerHTML = `
+    ${r.mensaje ? `<div class="nota"><p>${esc(r.mensaje)}</p></div>` : ''}
+
+    <div class="tarjeta">
+      <h2>${esc(f.nombre)}</h2>
+      <p class="pista">${f.dniFinal ? 'DNI terminado en ' + esc(f.dniFinal) + '. ' : ''}Esto es
+        lo que el centro tiene de ti. Corrige o completa lo que falte y envíalo
+        al final. ${YO ? 'Puedes volver aquí cuando quieras.' : 'El enlace sirve una sola vez.'}</p>
+      <div class="fila">
+        <div>${campo('telefono','Celular',f.telefono,'inputmode="tel" autocomplete="tel"')}</div>
+        <div>${campo('email','Correo',f.email,'type="email" autocomplete="email"')}</div>
+      </div>
+      <label for="nacimiento">Fecha de nacimiento <span class="opt">(para saludarte en tu día)</span></label>
+      <input id="nacimiento" type="date" value="${esc(f.nacimiento)}">
+    </div>
+
+    <div class="tarjeta">
+      <h2>Tu formación</h2>
+      <p class="pista">Lo que sale en tus informes y lo que el centro mira para
+        derivarte pacientes.</p>
+      <div class="fila">
+        <div>${campo('titulo','Grado','' + (f.titulo||''),'placeholder="Licenciada, Magíster…"')}</div>
+        <div>${campo('colegiatura','N.º de colegiatura (C.Ps.P.)',f.colegiatura,'inputmode="numeric" placeholder="Ej: 45568"')}</div>
+      </div>
+      <label for="colegiaturaVence">¿Hasta cuándo estás habilitada? <span class="opt">(opcional)</span></label>
+      <input id="colegiaturaVence" type="date" value="${esc(f.colegiaturaVence)}">
+      <p class="ayuda">Lo dice tu constancia de habilitación. El sistema te avisa antes de que venza.</p>
+      <label for="especialidad">En qué te especializas</label>
+      <textarea id="especialidad" rows="2" placeholder="Ej: TEA y TDAH, terapia cognitivo conductual infantil">${esc(f.especialidad)}</textarea>
+      <div class="fila">
+        <div>${campo('colegiaturaEsp','Registro de especialidad (RNE) <span class="opt">(si tienes)</span>',f.colegiaturaEsp)}</div>
+        <div><label for="colegiaturaEspVence">Vence <span class="opt">(opcional)</span></label>
+          <input id="colegiaturaEspVence" type="date" value="${esc(f.colegiaturaEspVence)}"></div>
+      </div>
+    </div>
+
+    <div class="tarjeta">
+      <h2>Los días y horas en que puedes atender</h2>
+      <p class="pista">Marca los días y pon tu horario disponible. Se repite cada
+        semana. El centro solo te agenda dentro de estas horas.</p>
+      <table>
+        <tr><th>Día</th><th>Atiendo</th><th class="h-hora">Desde</th><th class="h-hora">Hasta</th></tr>
+        ${DIAS.map(d=>{ const x = h[d] || {}; const on = !!x.asiste; return `
+          <tr id="fila_${d}" class="${on?'':'off'}">
+            <td class="dia">${ROTULO[d]||d}</td>
+            <td><input type="checkbox" id="ck_${d}" ${on?'checked':''} aria-label="Atiendo ${ROTULO[d]||d}"
+                       onchange="marcarDia('${d}')"></td>
+            <td><input type="time" id="de_${d}" value="${esc(x.desde||'09:00')}" aria-label="Desde"></td>
+            <td><input type="time" id="a_${d}" value="${esc(x.hasta||'18:00')}" aria-label="Hasta"></td>
+          </tr>`; }).join('')}
+      </table>
+    </div>
+
+    <div class="tarjeta">
+      <h2>A dónde se te paga</h2>
+      <p class="pista">Para que cada pago no dependa de buscar tu número en un chat.</p>
+      <div class="fila">
+        <div>${campo('yape','Yape',f.yape,'inputmode="tel"')}</div>
+        <div>${campo('plin','Plin',f.plin,'inputmode="tel"')}</div>
+      </div>
+      <div class="fila">
+        <div>${campo('banco','Banco',f.banco,'placeholder="BCP, Interbank…"')}</div>
+        <div>${campo('cuenta','N.º de cuenta',f.cuenta,'inputmode="numeric"')}</div>
+      </div>
+      <div class="fila">
+        <div>${campo('cci','CCI',f.cci,'inputmode="numeric"')}</div>
+        <div>${campo('titular','Titular de la cuenta',f.titular)}</div>
+      </div>
+    </div>
+
+    <div class="tarjeta">
+      <h2>¿Algo más que debamos saber?</h2>
+      <p class="pista">Un cambio de horario por unas semanas, un curso nuevo, lo que sea.</p>
+      <textarea id="comentario" rows="3"></textarea>
+    </div>
+
+    <div id="error"></div>
+    <button id="enviar" onclick="enviar()">Guardar mis datos</button>
+    <p class="pie">${vence && !YO ? 'Este enlace se puede usar hasta el ' + vence.toLocaleDateString('es-PE') + '.' : ''}
+      <br>Tus datos los ve solamente el centro.</p>`;
+}
+
+function marcarDia(d){ $('fila_' + d).className = $('ck_' + d).checked ? '' : 'off'; }
+
+async function enviar(){
+  $('error').innerHTML = '';
+  const email = $('email').value.trim();
+  if(email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return falla('Ese correo no parece bien escrito.', 'email');
+
+  const horario = {}; let algun = false, mala = '';
+  DIAS.forEach(d=>{
+    const asiste = $('ck_' + d).checked;
+    if(asiste){ algun = true; if($('a_' + d).value <= $('de_' + d).value) mala = ROTULO[d] || d; }
+    horario[d] = {asiste, desde: $('de_' + d).value, hasta: $('a_' + d).value};
+  });
+  if(mala) return falla('El ' + mala + ' la hora de salida tiene que ser después de la de entrada.');
+  if(!algun) return falla('Marca por lo menos un día en que puedas atender.');
+
+  const datos = {horario};
+  ['telefono','nacimiento','titulo','colegiatura','colegiaturaVence','especialidad',
+   'colegiaturaEsp','colegiaturaEspVence','yape','plin','banco','cuenta','cci','titular','comentario']
+    .forEach(k => datos[k] = $(k).value.trim());
+  datos.email = email;
+
+  const b = $('enviar'); b.disabled = true; b.textContent = 'Guardando…';
+  let r;
+  try{
+    r = await (await fetch(URL_GUARDAR(), {
+      method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify(datos)
+    })).json();
+  }catch(e){
+    b.disabled = false; b.textContent = 'Guardar mis datos';
+    return falla('No se pudo enviar. Revisa tu internet y vuelve a intentarlo.');
+  }
+  if(!r.ok){ b.disabled = false; b.textContent = 'Guardar mis datos'; return falla(r.error || 'No se pudo guardar.'); }
+
+  if(YO){
+    // Dentro de su cuenta no se cierra nada: se vuelve a leer lo guardado
+    // y se avisa arriba, para que vea su ficha tal como quedó.
+    await abrir();
+    $('caja').insertAdjacentHTML('afterbegin',
+      '<div class="listo" style="padding:12px"><p>✓ Guardado. El centro ya ve tu horario nuevo.</p></div>');
+    window.scrollTo(0, 0);
+    return;
+  }
+  $('caja').innerHTML = `<div class="listo"><div class="tic">✓</div>
+      <h2>Listo, ${esc(String(r.nombre||'').split(' ')[0])}</h2>
+      <p>Tu ficha quedó actualizada en el centro. Ya puedes cerrar esta página.</p></div>
+    <p class="pie">Si después necesitas cambiar algo, pídele al centro un enlace nuevo.</p>`;
+}
+
+function falla(t, id){
+  $('error').innerHTML = '<div class="aviso">' + esc(t) + '</div>';
+  if(id && $(id)) $(id).focus();
+  $('error').scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+abrir();
+</script>
+</body>
+</html>

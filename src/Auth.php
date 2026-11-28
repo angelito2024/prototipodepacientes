@@ -341,13 +341,21 @@ final class Auth
             'SELECT r.clave FROM usuario_roles ur JOIN roles r ON r.id = ur.rol_id WHERE ur.usuario_id = ?',
             [$usuarioId]
         ), 'clave');
+        // Lo que de verdad puede: lo de sus perfiles, más lo que se le
+        // agregó a ella, menos lo que se le quitó a ella (db/41).
         $u['permisos'] = array_column(Database::todos(
-            'SELECT DISTINCT p.clave
-               FROM usuario_roles ur
-               JOIN rol_permisos rp ON rp.rol_id = ur.rol_id
-               JOIN permisos p ON p.id = rp.permiso_id
-              WHERE ur.usuario_id = ?',
-            [$usuarioId]
+            'SELECT p.clave
+               FROM permisos p
+              WHERE (   EXISTS (SELECT 1 FROM usuario_roles ur
+                                  JOIN rol_permisos rp ON rp.rol_id = ur.rol_id
+                                 WHERE ur.usuario_id = ? AND rp.permiso_id = p.id)
+                     OR EXISTS (SELECT 1 FROM usuario_permisos up
+                                 WHERE up.usuario_id = ? AND up.permiso_id = p.id
+                                   AND up.concedido = 1))
+                AND NOT EXISTS (SELECT 1 FROM usuario_permisos up
+                                 WHERE up.usuario_id = ? AND up.permiso_id = p.id
+                                   AND up.concedido = 0)',
+            [$usuarioId, $usuarioId, $usuarioId]
         ), 'clave');
         return $u;
     }

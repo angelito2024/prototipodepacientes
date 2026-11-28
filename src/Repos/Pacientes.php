@@ -274,9 +274,34 @@ final class Pacientes extends Repositorio
         $profesionales = self::mapaPersonas('profesionales');
         $uids = [];
 
+        // La profesional que no ve todo el centro recibe solo SUS pacientes.
+        // Lo que manda de vuelta es eso: puede registrar uno nuevo —queda
+        // a su nombre— y cambiar los suyos, pero no tocar ni dar de baja
+        // los de otra. Y como no ve los pagos, tampoco toca el paquete ni
+        // el estado de pago: eso lo maneja administración.
+        $veTodo    = Auth::veTodoElCentro();
+        $miPersona = $veTodo ? null : (Auth::personaId() ?? -1);
+        $sinPagos  = Auth::usuarioId() !== null && !Auth::puede('pagos.ver');
+
         foreach ($valor as $item) {
             if (!is_array($item)) {
                 continue;
+            }
+            $previo = self::pacienteExistente($item);
+            if (!$veTodo) {
+                if ($previo !== null && (int) ($previo['profesional_id'] ?? 0) !== $miPersona) {
+                    if ($previo['uid'] === self::txt($item['id'] ?? '')) {
+                        continue;   // es de otra profesional: no se toca
+                    }
+                    throw new \Centro\AvisoAlUsuario(
+                        'Ese DNI ya es de un paciente del centro que atiende otra profesional. '
+                      . 'Pídele a administración que te lo asigne.'
+                    );
+                }
+                $item['professionalId'] = array_search($miPersona, $profesionales, true) ?: '';
+            }
+            if ($sinPagos && $previo !== null) {
+                $item['paymentStatus'] = $previo['estado_pago_manual'];
             }
             $personaId = Personas::upsert($item);
             $uids[] = self::txt($item['id'] ?? '');
@@ -325,11 +350,48 @@ final class Pacientes extends Repositorio
             );
 
             $this->guardarAcompanantes($personaId, $item);
-            $this->guardarPaquetes($personaId, $item);
+            if (!$sinPagos) {
+                $this->guardarPaquetes($personaId, $item);
+            }
         }
 
-        Personas::bajaFaltantes('pacientes', array_filter($uids));
+        if ($veTodo) {
+            Personas::bajaFaltantes('pacientes', array_filter($uids));
+        } else {
+            $this->bajaDeLosMios((int) $miPersona, array_filter($uids));
+        }
         $this->subirVersion();
+    }
+
+    /** El paciente que ya existe con ese uid o ese DNI, y de quién es. */
+    private static function pacienteExistente(array $item): ?array
+    {
+        $uid = self::txt($item['id'] ?? '');
+        $doc = Personas::soloDocumento($item['dni'] ?? null);
+        return Database::uno(
+            'SELECT p.uid, pa.profesional_id, pa.estado_pago_manual
+               FROM personas p JOIN pacientes pa ON pa.persona_id = p.id
+              WHERE p.uid = ? OR (? IS NOT NULL AND p.documento = ?)
+              ORDER BY (p.uid = ?) DESC LIMIT 1',
+            [$uid, $doc, $doc, $uid]
+        );
+    }
+
+    /** Como Personas::bajaFaltantes, pero solo entre los pacientes de ella. */
+    private function bajaDeLosMios(int $miPersona, array $uidsVigentes): void
+    {
+        $mios = array_column(Database::todos(
+            'SELECT p.uid, p.id FROM personas p JOIN pacientes pa ON pa.persona_id = p.id
+              WHERE p.eliminado_en IS NULL AND pa.profesional_id = ?',
+            [$miPersona]
+        ), 'id', 'uid');
+        self::noVaciarTodo('pacientes', $uidsVigentes, count($mios));
+        foreach (array_diff_key($mios, array_flip($uidsVigentes)) as $id) {
+            Database::query(
+                'UPDATE personas SET eliminado_en = NOW() WHERE id = ? AND eliminado_en IS NULL',
+                [(int) $id]
+            );
+        }
     }
 
     /**

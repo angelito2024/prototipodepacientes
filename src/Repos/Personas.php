@@ -64,6 +64,14 @@ final class Personas
             'eliminado_en'   => null,
         ];
 
+        // La fecha completa solo la manda la ficha del paciente. Si no viene
+        // —la lista de profesionales no la trae—, no se toca: si no, cada
+        // guardado de esa lista la dejaba en blanco y solo sobrevivía el
+        // día y mes del cumpleaños.
+        if (!array_key_exists('birthDate', $item)) {
+            unset($campos['fecha_nacimiento']);
+        }
+
         // El sexo solo lo pregunta la ficha del paciente. Si el elemento no
         // lo trae, la columna no se toca: un profesional que además se
         // atiende como paciente perdería el dato cada vez que se guardara

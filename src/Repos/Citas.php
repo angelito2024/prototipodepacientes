@@ -190,6 +190,17 @@ final class Citas extends Repositorio
         $paquetes     = $this->paquetesActivos();
         $uids = [];
 
+        // Quien no ve todo el centro recibe SUS citas y las de los demás
+        // solo como hora ocupada, sin paciente. Lo que manda de vuelta es
+        // entonces su agenda y nada más: no puede tocar las citas de otra
+        // profesional, y lo que falta en su lista no significa que se
+        // borró — significa que nunca se lo mostramos.
+        $veTodo    = Auth::veTodoElCentro();
+        $miPersona = $veTodo ? null : (Auth::personaId() ?? -1);
+        // Quien no ve los pagos no puede saber si el paciente debe: para
+        // él, cerrar una atención con deuda exige un código (db/42).
+        $sinPagos  = Auth::usuarioId() !== null && !Auth::puede('pagos.ver');
+
         foreach ($valor as $item) {
             if (!is_array($item)) {
                 continue;
@@ -207,8 +218,39 @@ final class Citas extends Repositorio
 
             $uid = self::txt($item['id'] ?? '') ?: self::nuevoUid();
             $estado = self::enum($item['status'] ?? null, self::ESTADOS, 'Programada');
-            $uids[] = $uid;
             $pacienteId = $pacientes[$pacUid];
+            $previa = Database::uno(
+                'SELECT estado, profesional_id FROM citas WHERE uid = ?', [$uid]
+            );
+
+            if (!$veTodo) {
+                $esDeOtra = (int) $profesionales[$profUid] !== $miPersona
+                    || ($previa !== null && (int) $previa['profesional_id'] !== $miPersona);
+                if ($esDeOtra) {
+                    continue;   // ni se crea ni se cambia: no es suya
+                }
+            }
+
+            // Atender a un paciente con deuda: la pantalla lo frena, pero el
+            // que manda es este candado. Si no, bastaría llamar a la API.
+            if ($sinPagos && $estado === 'Completada'
+                && ($previa === null || $previa['estado'] !== 'Completada')) {
+                $deuda = (float) (Database::valor(
+                    'SELECT deuda FROM paciente_deuda WHERE persona_id = ?', [$pacienteId]
+                ) ?? 0);
+                $autorizada = Database::valor(
+                    'SELECT 1 FROM autorizacion_atencion
+                      WHERE paciente_id = ? AND cita_uid = ? AND usado_en IS NOT NULL',
+                    [$pacienteId, $uid]
+                ) !== null;
+                if ($deuda > 0 && !$autorizada) {
+                    throw new \Centro\AvisoAlUsuario(
+                        'Esta atención no se guardó: el paciente tiene un saldo pendiente '
+                      . 'y hace falta el código de administración para atenderlo.'
+                    );
+                }
+            }
+            $uids[] = $uid;
 
             Database::query(
                 'INSERT INTO citas
@@ -260,7 +302,7 @@ final class Citas extends Repositorio
             $this->guardarReprogramaciones($uid, $item['reprogramaciones'] ?? []);
         }
 
-        $this->bajaFaltantes($uids);
+        $this->bajaFaltantes($uids, $miPersona);
         Database::query('SET @centro_permitir_solape = 0');
         $this->subirVersion();
     }
@@ -429,12 +471,15 @@ final class Citas extends Repositorio
     }
 
     /** Las citas borradas en el panel se marcan, no se destruyen. */
-    private function bajaFaltantes(array $uids): void
+    /** @param int|null $soloDe  persona de la profesional: solo se dan de
+     *                         baja SUS citas. Null = todo el centro. */
+    private function bajaFaltantes(array $uids, ?int $soloDe = null): void
     {
+        $filtro = $soloDe === null ? '' : ' AND profesional_id = ' . (int) $soloDe;
         self::noVaciarTodo('citas', $uids,
-            (int) Database::valor('SELECT COUNT(*) FROM citas WHERE eliminado_en IS NULL'));
+            (int) Database::valor('SELECT COUNT(*) FROM citas WHERE eliminado_en IS NULL' . $filtro));
 
-        $sql = 'UPDATE citas SET eliminado_en = NOW() WHERE eliminado_en IS NULL';
+        $sql = 'UPDATE citas SET eliminado_en = NOW() WHERE eliminado_en IS NULL' . $filtro;
         $par = [];
         if ($uids !== []) {
             $sql .= ' AND (uid IS NULL OR uid NOT IN (' . implode(',', array_fill(0, count($uids), '?')) . '))';

@@ -41,7 +41,11 @@ final class Usuarios extends Repositorio
                     u.ultimo_acceso, u.intentos_fallidos, u.bloqueado_hasta,
                     u.debe_cambiar_clave, u.clave_cambiada_en,
                     per.uid AS persona_uid, per.nombre_completo AS persona,
-                    GROUP_CONCAT(r.clave ORDER BY r.clave) AS roles
+                    GROUP_CONCAT(r.clave ORDER BY r.clave) AS roles,
+                    (SELECT COUNT(*) FROM usuario_permisos up
+                      WHERE up.usuario_id = u.id AND up.concedido = 1) AS n_agregados,
+                    (SELECT COUNT(*) FROM usuario_permisos up
+                      WHERE up.usuario_id = u.id AND up.concedido = 0) AS n_quitados
                FROM usuarios u
           LEFT JOIN usuario_roles ur ON ur.usuario_id = u.id
           LEFT JOIN roles r          ON r.id = ur.rol_id
@@ -68,6 +72,9 @@ final class Usuarios extends Repositorio
                 'persona'   => (string) ($f['persona'] ?? ''),
                 'debeCambiarClave' => (int) $f['debe_cambiar_clave'] === 1,
                 'claveCambiadaEn'  => $f['clave_cambiada_en'],
+                // Ajustes hechos a ella sobre lo que trae su perfil (db/41).
+                'permisosAgregados' => (int) $f['n_agregados'],
+                'permisosQuitados'  => (int) $f['n_quitados'],
                 // La contraseña no viaja nunca, ni siquiera su hash.
             ];
         }, $filas);
@@ -469,6 +476,107 @@ final class Usuarios extends Repositorio
         Auth::auditar('RESTABLECER_CLAVE', Auth::usuarioId(),
             ['usuario' => $usuario], 'usuarios');
         return (string) $usuario;
+    }
+
+    /**
+     * Lo que puede hacer una persona, separado por de dónde viene: lo que
+     * trae su perfil, lo que se le agregó a ella y lo que se le quitó.
+     * La pantalla necesita las tres cosas para decir «por su perfil» o
+     * «agregado a mano», y para poder volver al perfil con un clic.
+     *
+     * @return array{deSusPerfiles:list<string>, agregados:list<string>, quitados:list<string>}
+     */
+    public static function permisosDe(int $id): array
+    {
+        if (Database::valor('SELECT 1 FROM usuarios WHERE id = ?', [$id]) === null) {
+            throw new RuntimeException('Ese usuario ya no existe.');
+        }
+        $deRol = array_column(Database::todos(
+            'SELECT DISTINCT p.clave
+               FROM usuario_roles ur
+               JOIN rol_permisos rp ON rp.rol_id = ur.rol_id
+               JOIN permisos p ON p.id = rp.permiso_id
+              WHERE ur.usuario_id = ?
+              ORDER BY p.clave',
+            [$id]
+        ), 'clave');
+        $agregados = $quitados = [];
+        foreach (Database::todos(
+            'SELECT p.clave, up.concedido
+               FROM usuario_permisos up JOIN permisos p ON p.id = up.permiso_id
+              WHERE up.usuario_id = ?',
+            [$id]
+        ) as $a) {
+            if ((int) $a['concedido'] === 1) {
+                $agregados[] = (string) $a['clave'];
+            } else {
+                $quitados[] = (string) $a['clave'];
+            }
+        }
+        return ['deSusPerfiles' => $deRol, 'agregados' => $agregados, 'quitados' => $quitados];
+    }
+
+    /**
+     * Guarda los permisos que esa persona debe tener al final, tal como
+     * quedaron marcados en la pantalla. De ahí se deduce qué es ajuste:
+     * lo que su perfil ya da no se anota como «agregado», y lo que su
+     * perfil no da no se anota como «quitado». Así, si mañana cambia el
+     * perfil, los ajustes de cada una siguen teniendo sentido.
+     *
+     * @param list<string> $quiere  las claves de permiso que debe tener
+     */
+    public static function guardarPermisosDe(int $id, array $quiere): array
+    {
+        if ($id === Auth::usuarioId()) {
+            throw new RuntimeException(
+                'Son tus propios permisos: no te los puedes cambiar tú. '
+              . 'Si hace falta, que lo haga otro administrador.'
+            );
+        }
+        $deRol    = self::permisosDe($id)['deSusPerfiles'];
+        $catalogo = array_column(Database::todos('SELECT id, clave FROM permisos'), 'id', 'clave');
+        $quiere   = array_values(array_unique(array_filter(
+            array_map('strval', $quiere), static fn($c) => isset($catalogo[$c])
+        )));
+
+        // Al administrador no se le quitan las llaves del sistema: sería
+        // cerrar la puerta con la llave adentro. Si no debe administrar,
+        // lo que corresponde es cambiarle el perfil.
+        $esAdmin = Database::valor(
+            "SELECT 1 FROM usuario_roles ur JOIN roles r ON r.id = ur.rol_id
+              WHERE ur.usuario_id = ? AND r.clave = 'admin'", [$id]
+        ) !== null;
+        if ($esAdmin) {
+            foreach (self::DEL_ADMIN as $c) {
+                if (!in_array($c, $quiere, true)) {
+                    throw new RuntimeException(
+                        "Es administrador: no se le puede quitar «{$c}». "
+                      . 'Si no debe administrar, cámbiale el perfil.'
+                    );
+                }
+            }
+        }
+
+        $agregar = array_values(array_diff($quiere, $deRol));
+        $quitar  = array_values(array_diff($deRol, $quiere));
+
+        Database::transaccion(static function () use ($id, $agregar, $quitar, $catalogo): void {
+            Database::query('DELETE FROM usuario_permisos WHERE usuario_id = ?', [$id]);
+            foreach ([[1, $agregar], [0, $quitar]] as [$valor, $lista]) {
+                foreach ($lista as $c) {
+                    Database::query(
+                        'INSERT INTO usuario_permisos (usuario_id, permiso_id, concedido, puesto_por)
+                         VALUES (?, ?, ?, ?)',
+                        [$id, (int) $catalogo[$c], $valor, Auth::usuarioId()]
+                    );
+                }
+            }
+        });
+
+        Auth::auditar('PERMISOS_DE_USUARIO', Auth::usuarioId(),
+            ['usuario_id' => $id, 'agregados' => $agregar, 'quitados' => $quitar], 'usuarios');
+        (new self())->subirVersion();
+        return self::permisosDe($id);
     }
 
     /**
