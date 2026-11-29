@@ -56,3 +56,11 @@ respaldo/copias/
 # /practicantes/formatos/ —comprobado byte por byte— y llevan impreso el DNI
 # del gerente, así que la regla de arriba no sirve de nada si entran por aquí.
 /src/Pruebas/Magusa_Programa_Practicantes/
+
+# Librerías de Composer (Anthropic, Guzzle). Se reinstalan con
+# `composer install`; no son código nuestro ni se sirven por HTTP.
+/vendor/
+
+# Formatos y material del MINSA (108 MB, documentos de terceros): no son
+# código. Viven en la PC, igual que /materiales/*/.
+/pruebas/TAMIZAJES MINSA/

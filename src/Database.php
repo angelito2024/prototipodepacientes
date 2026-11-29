@@ -140,6 +140,24 @@ final class Database
         return $v === false ? null : $v;
     }
 
+    /**
+     * ¿Existe esta tabla en la base a la que estamos conectados?
+     *
+     * El programa es el mismo para los dos paneles, pero las bases no: la
+     * personal no tiene `personas` ni `integraciones`, y no debe tenerlas —
+     * son datos del centro—. Quien toca una tabla que solo existe en una de
+     * las dos pregunta antes, en vez de reventar en la otra.
+     */
+    public static function hayTabla(string $tabla): bool
+    {
+        static $cache = [];
+        return $cache[$tabla] ??= self::valor(
+            'SELECT 1 FROM information_schema.TABLES
+              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+            [$tabla]
+        ) !== null;
+    }
+
     public static function ultimoId(): int
     {
         return (int) self::pdo()->lastInsertId();

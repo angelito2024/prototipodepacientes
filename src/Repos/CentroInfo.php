@@ -74,7 +74,12 @@ final class CentroInfo extends Repositorio
             'includePolicy'       => (int) ($c['incluir_politica'] ?? 1) === 1,
             // Se informa si hay token configurado, pero nunca su valor.
             'apiPeruToken'        => '',
-            'apiPeruConfigurado'  => Database::valor(
+            // La base personal no tiene `integraciones`: allá no se
+            // consultan DNI, así que simplemente no hay token.
+            // Lo mismo con la clave del asistente: se dice si está, nunca cuál es.
+            'anthropicKey'        => '',
+            'asistenteConfigurado' => \Centro\Asistente::configurado(),
+            'apiPeruConfigurado'  => Database::hayTabla('integraciones') && Database::valor(
                 "SELECT COUNT(*) FROM integraciones WHERE clave = 'apiperu_token' AND valor IS NOT NULL"
             ) > 0,
         ];
@@ -148,12 +153,28 @@ final class CentroInfo extends Repositorio
         // Solo se escribe el token si el panel manda uno nuevo; una cadena
         // vacía significa "no lo toques", no "bórralo".
         $token = self::nz($valor['apiPeruToken'] ?? null);
-        if ($token !== null) {
+        if ($token !== null && Database::hayTabla('integraciones')) {
             Database::query(
                 'INSERT INTO integraciones (clave, valor, descripcion)
                  VALUES (\'apiperu_token\', ?, \'Token de apiperu.dev para consulta de DNI\')
                  ON DUPLICATE KEY UPDATE valor = VALUES(valor)',
                 [$token]
+            );
+        }
+
+        // La clave del asistente de IA, con la misma regla: vacía = no tocar.
+        // Se valida la forma para no guardar un token de otra cosa pegado
+        // en el campo equivocado.
+        $clave = self::nz($valor['anthropicKey'] ?? null);
+        if ($clave !== null && Database::hayTabla('integraciones')) {
+            if (!str_starts_with($clave, 'sk-ant-')) {
+                throw new \Centro\AvisoAlUsuario('Esa no parece una clave de Anthropic: empiezan con «sk-ant-».');
+            }
+            Database::query(
+                'INSERT INTO integraciones (clave, valor, descripcion)
+                 VALUES (\'anthropic_api_key\', ?, \'Clave de Anthropic para el asistente de IA\')
+                 ON DUPLICATE KEY UPDATE valor = VALUES(valor)',
+                [$clave]
             );
         }
 

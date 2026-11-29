@@ -292,6 +292,48 @@ try {
                 Http::error($e->getMessage(), 400);
             }
 
+        /* ---- Asistente de IA para la nota de sesión ----
+           Solo propone: no guarda nada. Quien lo usa necesita poder
+           escribir en la historia, y el paciente tiene que ser suyo (lo
+           comprueba Asistente, igual que Historia). */
+        case 'asistente_nota':
+            Auth::exigir();
+            if (Http::metodo() !== 'POST' || !Auth::puede('historia.editar')) {
+                Http::error('Solo quien escribe en la historia clínica puede usar el asistente.', 403);
+            }
+            $c = Http::cuerpo();
+            try {
+                Http::ok(['propuesta' => \Centro\Asistente::propuestaDeNota(
+                    (string) ($c['pacienteId'] ?? ''),
+                    (string) ($c['notas'] ?? ''),
+                    (string) ($c['fecha'] ?? '')
+                )]);
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+
+        // El modo gratuito: arma el texto (con los datos ya tapados) para
+        // pegarlo en claude.ai. No llama a ningún servicio de pago.
+        case 'asistente_copiar':
+            Auth::exigir();
+            if (Http::metodo() !== 'POST' || !Auth::puede('historia.editar')) {
+                Http::error('Solo quien escribe en la historia clínica puede usar el asistente.', 403);
+            }
+            $c = Http::cuerpo();
+            try {
+                Http::ok(\Centro\Asistente::textoParaCopiar(
+                    (string) ($c['pacienteId'] ?? ''),
+                    (string) ($c['notas'] ?? ''),
+                    (string) ($c['fecha'] ?? '')
+                ));
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+
+        case 'asistente_estado':
+            Auth::exigir();
+            Http::ok(['configurado' => \Centro\Asistente::configurado()]);
+
         /* ---- Primero se paga, después se atiende (db/42) ---- */
 
         // El panel de quien ve los pagos publica la deuda de cada paciente,

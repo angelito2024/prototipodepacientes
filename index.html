@@ -22,21 +22,21 @@
      ======================================================================= */
   :root{
     /* Superficies */
-    --bg:#EDEBE2;
-    --paper:#F6F4EC;
+    --bg:#ECEFEE;
+    --paper:#F4F6F5;
     --surface:#FFFFFF;
-    --surface-alt:#FBFAF4;
+    --surface-alt:#F7F9F9;
 
     /* Texto */
-    --ink:#1F2C26;
-    --ink-soft:#54615A;
-    --ink-mute:#78847C;
+    --ink:#1A2A33;
+    --ink-soft:#4E5F68;
+    --ink-mute:#74848C;
 
     /* Marca */
-    --primary:#2F5148;
-    --primary-dark:#1D352E;
-    --primary-light:#6E9284;
-    --primary-tint:#E6EEEA;
+    --primary:#24546C;
+    --primary-dark:#173A4B;
+    --primary-light:#5E8D9E;
+    --primary-tint:#E2EDF1;
 
     /* Semánticos */
     --accent:#8A6318;
@@ -47,18 +47,18 @@
     --ok-soft:#DFEBE2;
 
     /* Bordes */
-    --border:#DCD8C8;
-    --border-soft:#E8E4D7;
-    --border-strong:#C5BFAB;
+    --border:#D5DDDF;
+    --border-soft:#E4EAEB;
+    --border-strong:#B9C6CA;
 
     /* Forma y profundidad */
     --radius:10px;
     --r-sm:7px;
     --r-lg:14px;
-    --shadow:0 1px 2px rgba(31,44,38,.05), 0 4px 14px rgba(31,44,38,.06);
-    --shadow-md:0 4px 16px rgba(31,44,38,.10);
-    --shadow-lg:0 18px 48px rgba(31,44,38,.22);
-    --ring:0 0 0 3px rgba(47,81,72,.25);
+    --shadow:0 1px 2px rgba(23,42,52,.05), 0 4px 14px rgba(23,42,52,.06);
+    --shadow-md:0 4px 16px rgba(23,42,52,.10);
+    --shadow-lg:0 18px 48px rgba(23,42,52,.22);
+    --ring:0 0 0 3px rgba(36,84,108,.25);
 
     /* Tipografía */
     --font-sans:'Work Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
@@ -173,7 +173,7 @@
     color:var(--ink-soft);text-align:left;cursor:pointer;
     transition:background .15s,color .15s;
   }
-  .navitem:hover{background:rgba(47,81,72,.07);color:var(--primary-dark);}
+  .navitem:hover{background:rgba(36,84,108,.07);color:var(--primary-dark);}
   .navitem.active{background:var(--primary);color:#fff;font-weight:600;box-shadow:var(--shadow);}
   .navicon{
     flex:none;width:18px;height:18px;
@@ -205,7 +205,7 @@
     font-family:var(--font-sans);font-size:12.5px;color:var(--ink-soft);
     text-align:left;cursor:pointer;transition:background .15s,color .15s;
   }
-  .toolbtn:hover{background:rgba(47,81,72,.07);color:var(--primary-dark);}
+  .toolbtn:hover{background:rgba(36,84,108,.07);color:var(--primary-dark);}
   .toolbtn.danger{color:var(--alert);}
   .toolbtn.danger:hover{background:var(--alert-soft);color:var(--alert);}
   .toolbtn .navicon{opacity:.75;}
@@ -214,7 +214,7 @@
   }
   .scrim{
     display:none;position:fixed;inset:0;z-index:940;
-    background:rgba(31,44,38,.45);backdrop-filter:blur(2px);
+    background:rgba(23,42,52,.45);backdrop-filter:blur(2px);
   }
   .scrim.open{display:block;}
 
@@ -270,7 +270,7 @@
     border:1px solid var(--border);
     border-radius:var(--radius);
     padding:14px 16px 13px 18px;
-    box-shadow:0 1px 2px rgba(31,44,38,.04);
+    box-shadow:0 1px 2px rgba(23,42,52,.04);
   }
   .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--primary-light);}
   .kpi .num{
@@ -296,8 +296,8 @@
     background:
       linear-gradient(to right, var(--surface) 30%, rgba(255,255,255,0)) left center,
       linear-gradient(to left, var(--surface) 30%, rgba(255,255,255,0)) right center,
-      linear-gradient(to right, rgba(31,44,38,.13), rgba(31,44,38,0)) left center,
-      linear-gradient(to left, rgba(31,44,38,.13), rgba(31,44,38,0)) right center,
+      linear-gradient(to right, rgba(23,42,52,.13), rgba(23,42,52,0)) left center,
+      linear-gradient(to left, rgba(23,42,52,.13), rgba(23,42,52,0)) right center,
       var(--surface);
     background-repeat:no-repeat;
     background-size:32px 100%, 32px 100%, 12px 100%, 12px 100%, 100% 100%;
@@ -326,7 +326,7 @@
   .tablewrap.is-scrollable th:last-child,
   .tablewrap.is-scrollable td:last-child{
     position:sticky;right:0;
-    box-shadow:-9px 0 10px -9px rgba(31,44,38,.35);
+    box-shadow:-9px 0 10px -9px rgba(23,42,52,.35);
   }
   .tablewrap.is-scrollable td:last-child{background:var(--surface);}
   .tablewrap.is-scrollable th:last-child{background:var(--surface-alt);}
@@ -541,22 +541,52 @@
   }
 
   /* ===== Pantalla de acceso ===== */
+  /* Dos mitades: a la izquierda quién es el centro, con su logo y sus
+     colores; a la derecha el formulario. En el celular la marca se
+     achica a una franja arriba. Los colores salen del logo (MARCA_DOC). */
   #loginScreen{
     display:none;position:fixed;inset:0;z-index:5000;
-    align-items:center;justify-content:center;flex-direction:column;
-    padding:20px;
-    background:radial-gradient(circle at 50% 0%,#F6F4EC 0%,var(--bg) 60%);
+    flex-direction:row;align-items:stretch;
+    background:var(--surface);overflow:auto;
   }
-  .loginCard{
-    background:var(--surface);
-    border:1px solid var(--border);
-    border-radius:var(--r-lg);
-    box-shadow:var(--shadow-md);
-    padding:34px 30px 30px;
-    max-width:370px;width:100%;text-align:center;
+  .loginBrand{
+    flex:1 1 52%;position:relative;overflow:hidden;color:#fff;
+    padding:44px 56px;display:flex;flex-direction:column;justify-content:space-between;
+    background:linear-gradient(150deg,#163846 0%,#1E4A5E 55%,#24546C 100%);
   }
+  .loginBrand::before,.loginBrand::after{
+    content:"";position:absolute;border-radius:50%;pointer-events:none;
+  }
+  .loginBrand::before{width:520px;height:520px;right:-170px;top:-190px;background:rgba(60,108,120,.35);}
+  .loginBrand::after{width:300px;height:300px;left:-120px;bottom:-110px;background:rgba(216,168,84,.12);}
+  #loginBrandLogo{width:min(300px,70%);height:auto;position:relative;z-index:1;}
+  .loginBrandText{position:relative;z-index:1;max-width:460px;}
+  .loginLema{font-family:var(--font-serif);font-size:44px;line-height:1.08;font-weight:600;margin:0 0 18px;color:#fff;letter-spacing:-.02em;}
+  .loginLema em{color:#D8A854;font-style:italic;}
+  .loginDesc{font-size:15.5px;line-height:1.6;color:rgba(255,255,255,.82);margin:0 0 26px;}
+  .loginPuntos{list-style:none;margin:0;padding:0;}
+  .loginPuntos li{display:flex;align-items:center;gap:10px;font-weight:600;margin:10px 0;font-size:15px;}
+  .loginPuntos span{width:9px;height:9px;border-radius:50%;flex:none;}
+  .loginPie{position:relative;z-index:1;font-size:12px;color:rgba(255,255,255,.55);margin:0;}
+  .loginLado{flex:1 1 48%;display:flex;align-items:center;justify-content:center;padding:32px 20px;background:var(--surface);}
+  .loginCard{max-width:380px;width:100%;text-align:center;}
   .loginCard img{width:64px;height:auto;margin-bottom:12px;}
-  .loginCard h2{margin:0 0 4px;font-size:21px;}
+  .loginCard h2{margin:0 0 4px;font-size:26px;}
+  .loginCard input{padding:12px 13px;}
+  .loginBtn{width:100%;margin-top:16px;padding:13px;font-size:15px;}
+  .claveConOjo{position:relative;}
+  .claveConOjo input{padding-right:44px;}
+  .claveConOjo .ojo{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;cursor:pointer;font-size:16px;padding:6px;}
+  /* Con la marca a la izquierda, el logo chico del formulario sobra. */
+  #loginScreen:not(.sinMarca) .loginCard > #loginLogo{display:none;}
+  #loginScreen.sinMarca .loginBrand{display:none;}
+  @media (max-width:820px){
+    #loginScreen{flex-direction:column;}
+    .loginBrand{flex:none;padding:22px 20px;}
+    .loginBrandText,.loginPie{display:none;}
+    #loginBrandLogo{width:210px;}
+    .loginLado{flex:1;align-items:flex-start;padding-top:28px;}
+  }
 
   /* ===== Modales ===== */
   .modalOverlay{
@@ -739,18 +769,165 @@
     .btn,.linkbtn{display:none!important;}
     body{background:#fff;}
   }
+
+  /* ===== Modo oscuro =====
+     Se elige con el botón ☾/☀ de la barra y se recuerda en esta
+     computadora. Casi todo el panel sale de las variables de arriba, así
+     que basta con redefinirlas. Lo que no: unas cajas de aviso con su
+     color escrito a mano dentro del HTML. A esas se las alcanza por su
+     atributo `style` y se las pasa a un tono oscuro del mismo matiz. Al
+     imprimir manda siempre el papel blanco. */
+  @media screen{
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --bg:#0F181D; --paper:#141F25; --surface:#18252C; --surface-alt:#1E2D35;
+    --ink:#E3EBEE; --ink-soft:#AEBFC6; --ink-mute:#8397A1;
+    --primary:#3F8FAE; --primary-dark:#A9D3E3; --primary-light:#5E9DB5; --primary-tint:#1F3A47;
+    --accent:#E2B867; --accent-soft:#3A2F17;
+    --alert:#F0908A; --alert-soft:#3B1F22;
+    --ok:#7FC79C; --ok-soft:#1B3427;
+    --border:#2C3D45; --border-soft:#23323A; --border-strong:#3B5059;
+    --shadow:0 1px 2px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.25);
+    --shadow-md:0 4px 16px rgba(0,0,0,.40);
+    --shadow-lg:0 18px 48px rgba(0,0,0,.55);
+    --ring:0 0 0 3px rgba(63,143,174,.35);
+  }
+  [data-theme="dark"] header.topbar{background:rgba(20,31,37,.92);}
+  [data-theme="dark"] .portada{background:linear-gradient(135deg,#173A4B,#24546C);}
+  [data-theme="dark"] .chip.neutral{background:#26343B;}
+  [data-theme="dark"] .chip.ok{border-color:#2F5640;}
+  [data-theme="dark"] .chip.alert{border-color:#5C3034;}
+  [data-theme="dark"] .chip.warn{border-color:#5A4A26;}
+  [data-theme="dark"] select{background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%23AEBFC6' d='M1 1.5 6 6.5l5-5'/%3E%3C/svg%3E");}
+  [data-theme="dark"] .topbar .logo{background:#fff;}
+  /* Cajas con color escrito a mano: avisos (rosados), confirmaciones
+     (verdes), notas (crema) y fondos blancos. */
+  [data-theme="dark"] [style*="background:#fd"],[data-theme="dark"] [style*="background:#fff5"],
+  [data-theme="dark"] [style*="background:#fff6"],[data-theme="dark"] [style*="background:#fff8"],
+  [data-theme="dark"] [style*="background:#F8E"]{background:#2E1D20!important;border-color:#5C3034!important;color:var(--ink)!important;}
+  [data-theme="dark"] [style*="background:#f4faf6"],[data-theme="dark"] [style*="background:#e8f5e9"],
+  [data-theme="dark"] [style*="background:#EAF3ED"],[data-theme="dark"] [style*="background:#DFEB"]{background:#17301F!important;border-color:#2F5640!important;color:var(--ink)!important;}
+  [data-theme="dark"] [style*="background:#FBF9F3"],[data-theme="dark"] [style*="background:#fff6e5"],
+  [data-theme="dark"] [style*="background:#F2E7CE"],[data-theme="dark"] [style*="background:#E4E2D6"],
+  [data-theme="dark"] [style*="background:#eee"],[data-theme="dark"] [style*="background:#eef1f6"]{background:#22303A!important;border-color:var(--border)!important;color:var(--ink)!important;}
+  [data-theme="dark"] [style*="background:#fff;"],[data-theme="dark"] [style*="background:#fff\""],
+  [data-theme="dark"] [style*="background:#ffffff"],[data-theme="dark"] [style*="background:white"]{background:var(--surface)!important;color:var(--ink)!important;}
+  [data-theme="dark"] [style*="color:#39404f"],[data-theme="dark"] [style*="color:#333"],
+  [data-theme="dark"] [style*="color:#555"],[data-theme="dark"] [style*="color:#666"]{color:var(--ink-soft)!important;}
+  /* Las hojas de informe y recibo se leen como papel: blancas también de noche. */
+  [data-theme="dark"] #receiptContent,[data-theme="dark"] .hojaDocumento{background:#fff;color:#1A2A33;}
+  }
+  .temaBtn{min-width:34px;justify-content:center;}
+  .iaCaja{border:1px dashed var(--primary-light);background:var(--primary-tint);border-radius:var(--radius);
+    padding:12px 14px;margin:6px 0 12px;}
+
+  /* ===== Filtros rápidos (Citas, Pacientes) ===== */
+  .filtrosRapidos{background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius);
+    padding:10px 14px;margin:0 0 12px;display:grid;gap:8px;}
+  .filtroFila{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+  .filtroFila > b{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-mute);min-width:86px;}
+  .fchip{font:inherit;font-size:12.5px;padding:4px 11px;border-radius:999px;cursor:pointer;
+    border:1px solid var(--border-strong);background:var(--surface);color:var(--ink-soft);
+    display:inline-flex;align-items:center;gap:6px;}
+  .fchip:hover{border-color:var(--primary-light);color:var(--primary-dark);}
+  .fchip.on{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600;}
+  .fchip .pto{width:8px;height:8px;border-radius:50%;flex:none;}
+  .fchip .n{font-size:11px;opacity:.75;}
+
+  /* ===== Botones con ícono: la acción se lee al pasar el mouse ===== */
+  .acciones-ico{display:flex;flex-wrap:wrap;gap:4px;align-items:center;}
+  .ibtn{width:32px;height:32px;display:inline-grid;place-items:center;border-radius:8px;cursor:pointer;
+    border:1px solid var(--border-strong);background:var(--surface);color:var(--ink-soft);font-size:15px;padding:0;}
+  .ibtn:hover{background:var(--primary-tint);border-color:var(--primary-light);}
+  .ibtn.aviso{border-color:var(--accent);background:var(--accent-soft);}
+  .ibtn.peligro:hover{background:var(--alert-soft);border-color:var(--alert);}
+
+  /* ===== Agenda en calendario ===== */
+  .calBarra{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);
+    border:1px solid var(--border-soft);border-radius:var(--radius);padding:10px 14px;margin-bottom:12px;}
+  .calTitulo{font-family:var(--font-serif);font-size:19px;font-weight:600;color:var(--primary-dark);margin:0 6px;}
+  .calVistas{margin-left:auto;display:inline-flex;border:1px solid var(--border-strong);border-radius:9px;overflow:hidden;}
+  .calVistas button{font:inherit;font-size:13px;border:0;background:var(--surface);color:var(--ink-soft);padding:6px 14px;cursor:pointer;}
+  .calVistas button.on{background:var(--primary);color:#fff;font-weight:600;}
+  .calGrilla{background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius);overflow:auto;}
+  .calCab{display:grid;position:sticky;top:0;z-index:3;background:var(--surface-alt);border-bottom:1px solid var(--border);}
+  .calCab div{padding:8px 6px;text-align:center;font-size:12px;color:var(--ink-mute);}
+  .calCab div b{display:block;font-size:20px;color:var(--ink);font-weight:500;line-height:1.1;}
+  .calCab div.hoy b{color:var(--alert);}
+  .calCuerpo{display:grid;position:relative;}
+  .calHoras div{height:var(--h-hora);font-size:11px;color:var(--ink-mute);text-align:right;padding-right:6px;transform:translateY(-7px);}
+  .calDia{position:relative;border-left:1px solid var(--border-soft);
+    background-image:linear-gradient(to bottom,var(--border-soft) 1px,transparent 1px);background-size:100% var(--h-hora);}
+  .calDia.hoy{background-color:var(--primary-tint);}
+  .calDia .hueco{position:absolute;left:0;right:0;cursor:copy;}
+  .calDia .hueco:hover{background:rgba(36,84,108,.08);}
+  .calCita{position:absolute;border-radius:7px;padding:3px 6px;font-size:11.5px;line-height:1.25;overflow:hidden;
+    cursor:pointer;border-left:4px solid var(--c);background:color-mix(in srgb,var(--c) 16%,var(--surface));color:var(--ink);
+    box-shadow:var(--shadow);z-index:2;}
+  .calCita:hover{z-index:4;outline:2px solid var(--c);}
+  .calCita b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .calCita.ajena{--c:#8a97a0;cursor:default;opacity:.7;background:repeating-linear-gradient(45deg,var(--surface-alt),var(--surface-alt) 6px,var(--surface) 6px,var(--surface) 12px);}
+  .calCita.apagada{opacity:.55;text-decoration:line-through;}
+  .calAhora{position:absolute;left:0;right:0;height:0;border-top:2px solid var(--alert);z-index:5;pointer-events:none;}
+  .calAhora::before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--alert);}
+  .calMes{display:grid;grid-template-columns:repeat(7,1fr);}
+  .calMes .cab{padding:8px;text-align:center;font-size:12px;color:var(--ink-mute);background:var(--surface-alt);border-bottom:1px solid var(--border);}
+  .calMes .celda{min-height:104px;border-right:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft);padding:5px 6px;cursor:pointer;}
+  .calMes .celda:hover{background:var(--surface-alt);}
+  .calMes .celda.fuera{opacity:.45;}
+  .calMes .num{font-weight:600;font-size:13px;}
+  .calMes .celda.hoy .num{color:#fff;background:var(--alert);border-radius:999px;padding:1px 7px;}
+  .calMes .item{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid var(--c);padding-left:5px;margin:3px 0;}
+  .calLeyenda{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);margin:10px 2px 0;}
+  .calLeyenda span{display:inline-flex;align-items:center;gap:5px;}
+  .calLeyenda i{width:10px;height:10px;border-radius:3px;background:var(--c);display:inline-block;}
+  .quienEntro{display:flex;gap:10px;align-items:center;padding:10px 12px;
+    background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius);}
+  .quienEntro b{display:block;font-size:13px;line-height:1.3;}
+  .quienEntro .sub{font-size:11.5px;color:var(--ink-mute);}
+  .iniciales{width:34px;height:34px;border-radius:50%;flex:none;display:grid;place-items:center;
+    background:var(--primary);color:#fff;font-weight:700;font-size:13px;letter-spacing:.03em;}
 </style>
 </head>
 <body>
 <div id="loginScreen" style="display:none">
+  <!-- Mitad izquierda: quién es el centro. El logo es el de fondos oscuros;
+       el panel personal no tiene esa carpeta y muestra su propio logo. -->
+  <aside class="loginBrand" aria-hidden="true">
+    <img id="loginBrandLogo" src="marca/Logo_Magusa/PNG/06_Logo_horizontal_pagina_web_fondo_oscuro.png" alt=""
+         onerror="this.style.display='none'">
+    <div class="loginBrandText">
+      <p class="loginLema" id="loginLema">Cuidar empieza<br>con <em>orden.</em></p>
+      <p class="loginDesc" id="loginDesc">Pacientes, agenda, historia clínica, pagos y el equipo del
+        centro, en un solo lugar.</p>
+      <ul class="loginPuntos" id="loginPuntos">
+        <li><span style="background:#D8A854"></span>Citas y agenda</li>
+        <li><span style="background:#B490C0"></span>Historia clínica con firma</li>
+        <li><span style="background:#F06C60"></span>Seguimiento y cobros</li>
+      </ul>
+    </div>
+    <p class="loginPie" id="loginPie">© <span id="loginAnio"></span> Centro Psicológico MAGUSA Arcoíris de Esperanza</p>
+  </aside>
+  <div class="loginLado">
   <div class="loginCard">
     <img id="loginLogo" src="" alt="">
-    <h2 id="loginTitle">Centro Psicológico</h2>
-    <p class="hint" style="margin:0 0 20px">Ingresa tu usuario y clave para continuar.</p>
-    <div class="field" style="text-align:left"><label for="login_user">Usuario</label><input id="login_user" autocomplete="username"></div>
-    <div class="field" style="text-align:left"><label for="login_pass">Clave</label><input type="password" id="login_pass" autocomplete="current-password" onkeydown="if(event.key==='Enter') attemptLogin()"></div>
+    <h2 id="loginTitle">Bienvenido(a)</h2>
+    <p class="hint" style="margin:0 0 22px">Ingresa tus datos para continuar.</p>
+    <div class="field" style="text-align:left"><label for="login_user">DNI</label>
+      <input id="login_user" autocomplete="username" inputmode="text" placeholder="Tu número de DNI">
+      <p class="hint" style="margin-top:3px">Administración entra con su usuario.</p></div>
+    <div class="field" style="text-align:left"><label for="login_pass">Contraseña</label>
+      <div class="claveConOjo">
+        <input type="password" id="login_pass" autocomplete="current-password" placeholder="Tu contraseña"
+               onkeydown="if(event.key==='Enter') attemptLogin()">
+        <button type="button" class="ojo" aria-label="Mostrar u ocultar la contraseña"
+                onclick="const i=document.getElementById('login_pass');i.type=i.type==='password'?'text':'password';this.textContent=i.type==='password'?'👁':'🙈'">👁</button>
+      </div></div>
     <p id="loginError" class="hint" style="color:var(--alert);display:none;margin-top:4px" role="alert">Usuario o clave incorrectos.</p>
-    <button class="btn" style="width:100%;margin-top:14px" onclick="attemptLogin()">Entrar</button>
+    <button class="btn loginBtn" onclick="attemptLogin()">Ingresar al sistema →</button>
+    <p class="hint" style="margin-top:16px">¿Olvidaste tu contraseña? Pídele a administración que te la
+      reinicie: vuelve a ser tu DNI y eliges una nueva.</p>
+  </div>
   </div>
 </div>
 
@@ -774,7 +951,9 @@
                 title="Volver a pedir los datos al servidor">
           <span class="refreshicon" aria-hidden="true">⟳</span><span id="refreshBtnText">Actualizar</span>
         </button>
-        <button class="backupbtn" id="backupBtn" onclick="exportBackupJSON()" title="Descargar una copia de seguridad con todos tus datos">
+        <button class="backupbtn temaBtn" id="temaBtn" onclick="cambiarTema()"
+                title="Cambiar entre modo claro y oscuro" aria-label="Cambiar entre modo claro y oscuro">☾</button>
+        <button class="backupbtn soloAdmin" id="backupBtn" onclick="exportBackupJSON()" title="Descargar una copia de seguridad con todos tus datos">
           <span class="dot"></span><span id="backupBtnText">Respaldo</span>
         </button>
         <span class="today" id="todayLabel"></span>
@@ -793,14 +972,14 @@
 
       <div class="navtools">
         <p class="navlabel">Ajustes y datos</p>
-        <button class="toolbtn" onclick="openCenterInfoModal()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.6v3M12 18.4v3M21.4 12h-3M5.6 12h-3M18.6 5.4l-2.1 2.1M7.5 16.5l-2.1 2.1M18.6 18.6l-2.1-2.1M7.5 7.5 5.4 5.4"/></svg></span>Datos del centro</button>
-        <button class="toolbtn" onclick="showPaymentMethodsCard()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h12v17l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3-2 1.3z"/><path d="M9 8.5h6M9 12.5h6"/></svg></span>Tarjeta de medios de pago</button>
-        <button class="toolbtn" onclick="exportBackupJSON()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5"/><path d="M7.6 10.6 12 15l4.4-4.4"/><path d="M4.5 19.5h15"/></svg></span>Descargar copia de seguridad</button>
-        <button class="toolbtn" onclick="triggerImportBackup()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3.5"/><path d="M7.6 7.9 12 3.5l4.4 4.4"/><path d="M4.5 19.5h15"/></svg></span>Restaurar copia de seguridad</button>
+        <button class="toolbtn soloAdmin" onclick="openCenterInfoModal()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.6v3M12 18.4v3M21.4 12h-3M5.6 12h-3M18.6 5.4l-2.1 2.1M7.5 16.5l-2.1 2.1M18.6 18.6l-2.1-2.1M7.5 7.5 5.4 5.4"/></svg></span>Datos del centro</button>
+        <button class="toolbtn soloAdmin" onclick="showPaymentMethodsCard()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h12v17l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3-2 1.3z"/><path d="M9 8.5h6M9 12.5h6"/></svg></span>Tarjeta de medios de pago</button>
+        <button class="toolbtn soloAdmin" onclick="exportBackupJSON()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5"/><path d="M7.6 10.6 12 15l4.4-4.4"/><path d="M4.5 19.5h15"/></svg></span>Descargar copia de seguridad</button>
+        <button class="toolbtn soloAdmin" onclick="triggerImportBackup()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3.5"/><path d="M7.6 7.9 12 3.5l4.4 4.4"/><path d="M4.5 19.5h15"/></svg></span>Restaurar copia de seguridad</button>
         <span id="logoutLinkWrap" style="display:none;width:100%">
           <button class="toolbtn" onclick="logout()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="4.8" y="10" width="14.4" height="10.4" rx="2"/><path d="M8.2 10V7.2a3.8 3.8 0 0 1 7.6 0V10"/></svg></span>Cerrar sesión</button>
         </span>
-        <button class="toolbtn danger" onclick="confirmWipe()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.4h15.6"/><path d="M9.6 6.4V4.5h4.8v1.9"/><path d="M6.6 6.4 7.5 19.8a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l.9-13.4"/></svg></span>Borrar todos los datos</button>
+        <button class="toolbtn danger soloAdmin" onclick="confirmWipe()"><span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.4h15.6"/><path d="M9.6 6.4V4.5h4.8v1.9"/><path d="M6.6 6.4 7.5 19.8a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l.9-13.4"/></svg></span>Borrar todos los datos</button>
         <p class="storagenote" id="storageModeNote"></p>
         <input type="file" id="importBackupInput" accept="application/json" style="display:none" onchange="importBackupFile(event)">
       </div>
@@ -991,6 +1170,10 @@
       <h3 style="margin-top:16px">Autocompletar por DNI</h3>
       <p class="hint">Con un token gratuito de <a href="https://apiperu.dev" target="_blank" rel="noopener">apiperu.dev</a> (regístrate ahí, es aparte de este panel), el botón "🔍 Buscar" junto al DNI llena el nombre solo. El token queda guardado en este archivo — no lo compartas si no confías en quien más lo vea.</p>
       <div class="field"><label>Token de apiperu.dev (opcional)</label><input id="ci_apiPeruToken" placeholder="Pega aquí tu token"></div>
+      <h3 style="margin-top:16px">Asistente de IA para las notas de sesión</h3>
+      <p class="hint">Ordena las notas que la psicóloga pega en un borrador S-O-A-P y señala los hallazgos de riesgo. Ella revisa y guarda: el asistente no guarda ni firma nada. Antes de enviar, el sistema cambia el nombre, DNI, teléfono y correo por marcadores. Se paga por uso en <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a>; la clave se guarda en el servidor y no se vuelve a mostrar.</p>
+      <div class="field"><label>Clave de Anthropic <span id="ci_asistenteEstado" class="hint"></span></label>
+        <input id="ci_anthropicKey" type="password" autocomplete="off" placeholder="sk-ant-… (déjalo vacío para no cambiarla)"></div>
 
       <h3 style="margin-top:16px">Acceso con usuario y clave</h3>
       <p class="hint">Activa esto si quieres pedir usuario y clave antes de entrar al panel. Es una protección básica (no de nivel bancario) — sirve para que no cualquiera que abra el archivo entre directo.</p>
@@ -1282,6 +1465,29 @@
 </div>
 
 <script>
+/* ===================== MODO CLARO / OSCURO =====================
+   Es una preferencia de quien usa esta computadora, no un dato del
+   centro: va en el navegador y no en la base. Se aplica antes de
+   dibujar nada para que la pantalla no parpadee en blanco al abrir. */
+const CLAVE_TEMA = 'centroPsicologico_tema';
+function aplicarTema(tema){
+  const oscuro = tema === 'dark';
+  document.documentElement.setAttribute('data-theme', oscuro ? 'dark' : 'light');
+  const b = document.getElementById('temaBtn');
+  if(b){ b.textContent = oscuro ? '☀' : '☾';
+         b.title = oscuro ? 'Pasar a modo claro' : 'Pasar a modo oscuro'; }
+}
+function temaGuardado(){
+  try{ return localStorage.getItem(CLAVE_TEMA) || 'light'; }catch(e){ return 'light'; }
+}
+function cambiarTema(){
+  const nuevo = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  try{ localStorage.setItem(CLAVE_TEMA, nuevo); }catch(e){}
+  aplicarTema(nuevo);
+}
+aplicarTema(temaGuardado());
+document.addEventListener('DOMContentLoaded', () => aplicarTema(temaGuardado()));
+
 /* ===================== STORAGE HELPERS ===================== */
 // Detecta si el panel está corriendo dentro de Claude (con guardado permanente y compartido)
 // o si se abrió como archivo suelto (doble clic), en cuyo caso NO existe window.storage
@@ -2721,6 +2927,8 @@ const ICONS = {
   resumen:'<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M9.5 20.5v-6h5v6"/>',
   alertas:'<path d="M18 9a6 6 0 1 0-12 0c0 5.5-2 6.8-2 6.8h16S18 14.5 18 9"/><path d="M10.3 19.5a2 2 0 0 0 3.4 0"/>',
   calendario:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.2v3.6M16 3.2v3.6M3.5 10h17"/>',
+  mensajes:'<path d="M4 5.5h16v10H9l-5 4z"/><path d="M8.5 10.5h7"/>',
+  miFicha:'<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
   pacientes:'<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/>',
   citas:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.2v3.6M16 3.2v3.6M3.5 10h17M9.2 14.8l2.2 2.2 3.9-3.9"/>',
   informes:'<path d="M14 3.5H7.5A1.5 1.5 0 0 0 6 5v14a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19V7.5z"/><path d="M14 3.5v4h4M9 13h6M9 16.5h4"/>',
@@ -2768,6 +2976,27 @@ const TABS_PERSONALES = ['personal'];
    MAGUSA" encima de las cuentas de su casa. */
 const LOGO_FINANZAS = 'data:image/png;base64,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';
 const NOMBRE_PERSONAL = 'Mis finanzas';
+
+/* La pantalla de entrada. En el centro: la marca a la izquierda y
+   «Bienvenido(a)». En el panel personal no va nada del centro —ni su logo
+   ni «historia clínica»—: se esconde la mitad de la marca y el título es
+   el nombre de ese panel. */
+function prepararPantallaDeEntrada(){
+  const pantalla = document.getElementById('loginScreen');
+  document.getElementById('loginLogo').src = logoDeEstePanel();
+  const anio = document.getElementById('loginAnio');
+  if(anio) anio.textContent = new Date().getFullYear();
+  if(SOLO_PERSONAL){
+    pantalla.classList.add('sinMarca');
+    document.getElementById('loginTitle').textContent = nombreDeEstePanel();
+    // Ahí entra solo el dueño, con su usuario: «DNI» no le corresponde.
+    const etiqueta = document.querySelector('label[for="login_user"]');
+    if(etiqueta) etiqueta.textContent = 'Usuario';
+    const campo = document.getElementById('login_user');
+    campo.placeholder = 'Tu usuario';
+    if(campo.nextElementSibling) campo.nextElementSibling.style.display = 'none';
+  }
+}
 
 /* El logo y el nombre que le tocan a este panel. */
 function logoDeEstePanel(){
@@ -3207,7 +3436,26 @@ function renderTabs(){
     if(!g){ g = {label:t.group, items:[]}; groups.push(g); }
     g.items.push(t);
   });
-  nav.innerHTML = groups.map(g=>`
+  // Quién entró y con qué perfil, arriba del menú: con varias personas
+  // usando el sistema, «¿en la cuenta de quién estoy?» tiene que tener
+  // respuesta sin ir a buscarla.
+  const quien = usuarioDelPanel
+    ? (()=>{ const n = String(usuarioDelPanel.nombre_completo || usuarioDelPanel.usuario || '');
+             const ini = n.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase();
+             const perfil = (usuarioDelPanel.roles||[]).map(r=>NOMBRES_DE_PERFIL[r]||r).join(' · ');
+             // «Cerrar sesión» va acá, a la vista: estaba al fondo del menú
+             // entre los ajustes, y en una computadora compartida salir
+             // tiene que ser lo más fácil de encontrar, no lo más difícil.
+             return `<div class="quienEntro"><span class="iniciales">${esc(ini)}</span>
+               <span style="flex:1;min-width:0"><b>${esc(enTitulo(n))}</b><span class="sub">${esc(perfil)}</span></span>
+               <button class="ibtn" onclick="logout()" title="Cerrar sesión" aria-label="Cerrar sesión">⏻</button></div>`; })()
+    : '';
+  // Ajustes del centro, respaldos y «borrar todo» son de administración.
+  // El servidor ya los rechaza para los demás; esconderlos evita el
+  // «¿por qué no me deja?» de un botón que siempre falla.
+  const admin = esAdministrador();
+  document.querySelectorAll('.soloAdmin').forEach(el => { el.style.display = admin ? '' : 'none'; });
+  nav.innerHTML = quien + groups.map(g=>`
     <div class="navgroup">
       <p class="navlabel">${g.label}</p>
       ${g.items.map(t=>{
@@ -5451,7 +5699,108 @@ function irANuevoPaciente(){
   setTimeout(()=>abrirFormularioEdicion('patientForm'), 60);
 }
 
+/* ============ EL INICIO DE LA PROFESIONAL ============
+   El resumen general habla del centro: cómo va el mes, quién debe, qué
+   hay que cobrar. A la psicóloga nada de eso le sirve —y buena parte ni
+   le llega, porque no ve los pagos—. Lo que necesita al entrar es otra
+   cosa: a quién atiende hoy y a qué hora, cuántos pacientes lleva, y qué
+   le falta cerrar. Las citas «ajenas» (de otras profesionales, que le
+   llegan sin paciente) no se cuentan: no son suyas. */
+function soyProfesionalDeAtencion(){
+  return !!usuarioDelPanel && !puedo('ver.todo')
+      && (usuarioDelPanel.roles || []).includes('profesional');
+}
+
+function viewInicioProfesional(){
+  const hoy = todayISO();
+  const mias = (DB.appointments || []).filter(a => !a.ajena);
+  const citasHoy = mias.filter(a => a.date === hoy && a.status !== 'Cancelada')
+                       .sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  const pacientes = (DB.patients || []).filter(p => p.active !== false);
+  const sinCerrar = mias.filter(a => {
+    if(a.status === 'Completada' || a.status === 'Cancelada' || a.status === 'No asistió') return false;
+    const fin = new Date(`${a.date}T${a.time || '00:00'}:00`);
+    return !isNaN(fin.getTime()) && fin < new Date();
+  });
+  const porAvisar = mias.filter(a => {
+    const d = daysUntil(a.date);
+    return d >= 0 && d <= 2 && !a.reminderSent && a.status !== 'Cancelada' && a.status !== 'Completada';
+  });
+  const conDeuda = citasHoy.filter(a => deudaParaAtender(DB.patients.find(p => p.id === a.patientId)) > 0);
+  const informes = pacientes.filter(p => p.reportStatus === 'Pendiente');
+  const pendientes = [
+    {n: sinCerrar.length, tab: 'citas', urge: true,
+     texto: 'atención(es) ya pasaron y siguen sin cerrar'},
+    {n: conDeuda.length, tab: 'citas', urge: true,
+     texto: 'paciente(s) de hoy con pago pendiente: pide el código a administración antes de atender'},
+    {n: porAvisar.length, tab: 'citas', urge: false,
+     texto: 'recordatorio(s) de cita por enviar de aquí a dos días'},
+    {n: informes.length, tab: 'pacientes', urge: false,
+     texto: 'informe(s) pendiente(s) de entregar'},
+  ].filter(x => x.n > 0);
+  const nombre = nombreDePila(usuarioDelPanel.nombre_completo || usuarioDelPanel.usuario || '');
+  const ahora = new Date();
+
+  const filasHoy = citasHoy.map(a => {
+    const p = DB.patients.find(x => x.id === a.patientId);
+    return `<li style="display:flex;justify-content:space-between;gap:10px;align-items:center;
+                       padding:10px 0;border-bottom:1px solid var(--border-soft)">
+      <div><b style="font-size:15px">${esc(a.time || '--:--')}</b>
+        <span style="margin-left:8px">${esc(p ? p.name : '—')}</span>
+        <span class="sub">${esc(a.modality || '')}${a.room ? ' · ' + esc(a.room) : ''}${
+          a.modality === 'Virtual' && a.meetingLink ? ` · <a href="${esc(a.meetingLink)}" target="_blank" rel="noopener">abrir enlace</a>` : ''}</span></div>
+      <div style="text-align:right">${statusChip(a.status)}${chipDeDeuda(p, a)}</div>
+    </li>`;
+  }).join('');
+
+  return `
+    <div class="portada">
+      <div>
+        <h1>${saludoDelDia()}, ${esc(nombre)}</h1>
+        <div class="fecha">${ahora.toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div>
+        <div class="frase">${citasHoy.length
+          ? `Hoy tienes ${citasHoy.length} ${citasHoy.length === 1 ? 'atención' : 'atenciones'}${citasHoy[0].time ? `, la primera a las ${esc(citasHoy[0].time)}` : ''}.`
+          : 'Hoy no tienes atenciones agendadas.'}</div>
+      </div>
+      <div class="acciones">
+        ${puedo('citas.editar') ? '<button class="btn" onclick="irANuevaCita()">+ Nueva cita</button>' : ''}
+        ${puedo('pacientes.editar') ? '<button class="btn" onclick="irANuevoPaciente()">+ Nuevo paciente</button>' : ''}
+        <button class="btn" onclick="currentTab='miFicha'; renderTabs(); renderPanel();">Mi ficha y horario</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="num">${pacientes.length}</div>
+        <div class="label">Mis pacientes activos</div></div>
+      <div class="kpi ${citasHoy.length ? 'ok' : ''}"><div class="num">${citasHoy.length}</div>
+        <div class="label">Mis atenciones de hoy</div></div>
+      <div class="kpi ${pendientes.some(x => x.urge) ? 'warn' : 'ok'}">
+        <div class="num">${pendientes.reduce((s, x) => s + x.n, 0)}</div>
+        <div class="label">${pendientes.length ? 'Cosas por resolver' : 'Todo en orden'}</div></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h3 style="margin:0">Mis atenciones de hoy</h3>
+          <button class="btn small secondary" onclick="currentTab='citas'; renderTabs(); renderPanel();">Ver agenda</button>
+        </div>
+        ${filasHoy ? `<ul style="list-style:none;margin:6px 0 0;padding:0">${filasHoy}</ul>`
+                   : '<div class="empty" style="margin-top:10px">No hay atenciones para hoy.</div>'}
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Por resolver</h3>
+        ${pendientes.length
+          ? `<ul style="margin:0;padding-left:18px">${pendientes.map(x =>
+              `<li style="margin:8px 0"><a href="#" onclick="currentTab='${x.tab}'; renderTabs(); renderPanel(); return false;"
+                   style="${x.urge ? 'color:var(--alert);font-weight:600' : ''}"><b>${x.n}</b> ${x.texto}</a></li>`).join('')}</ul>`
+          : '<p class="hint" style="color:var(--ok)">Todo en orden. Nada pendiente.</p>'}
+      </div>
+    </div>`;
+}
+
 function viewResumen(){
+  if(soyProfesionalDeAtencion()) return viewInicioProfesional();
   const today = todayISO();
   const citasHoy = DB.appointments.filter(a=>a.date===today && a.status!=='Cancelada');
   const proximasSinRecordatorio = DB.appointments.filter(a=>{
@@ -5482,7 +5831,7 @@ function viewResumen(){
 
   // Lo que hay que hacer hoy, ordenado por lo que más apura.
   const citasSinCerrar = DB.appointments.filter(a=>{
-    if(a.status==='Completada' || a.status==='Cancelada') return false;
+    if(a.status==='Completada' || a.status==='Cancelada' || a.status==='No asistió') return false;
     const fin = new Date(`${a.date}T${a.time||'00:00'}:00`);
     return !isNaN(fin.getTime()) && fin < new Date();
   });
@@ -5640,15 +5989,47 @@ function viewResumen(){
   `;
 }
 function statusChip(status){
-  const map = {'Programada':'neutral','Confirmada':'ok','Completada':'ok','Cancelada':'alert','Reprogramada':'warn'};
+  const map = {'Programada':'neutral','Confirmada':'ok','Completada':'ok','Cancelada':'alert','Reprogramada':'warn','No asistió':'alert'};
   return `<span class="chip ${map[status]||'neutral'}">${status}</span>`;
 }
 
 /* ===================== PACIENTES ===================== */
+/* ============ FILTROS RÁPIDOS DE PACIENTES ============
+   Las cuatro preguntas que se hacen sobre la lista: a quién estoy
+   atendiendo ahora, quiénes son niños, quién dejó de venir sin avisar y
+   quién debe. La última solo la ve quien ve los pagos: a la psicóloga no
+   le llegan, y un filtro que siempre da cero confunde más de lo que ayuda. */
+let filtroPacientesRapido = '';
+const FILTROS_DE_PACIENTE = [
+  {v:'paquete',  t:'Con paquete en curso', f: p => {
+     if(p.billingType === 'Individual' || esAcompanante(p)) return false;
+     const q = paqueteDe(p); return q ? q.total > 0 && q.usadas < q.total
+                                      : Number(p.packageTotal || 0) > Number(p.sessionsUsed || 0); }},
+  {v:'menores',  t:'Menores', f: p => !!p.isMinor},
+  {v:'sinvenir', t:'Sin venir hace +30 días', f: p => { const n = ultimaNovedad(p); return !n || n.dias > 30; }},
+  {v:'deuda',    t:'Con pago pendiente', soloPagos:true, f: p => deudaVencida(p) > 0},
+  {v:'consent',  t:'Sin consentimiento', f: p => !p.consentimientoFecha},
+];
+
+function barraDeFiltrosDePacientes(){
+  const base = filterByActive(DB.patients || [], 'pacientes').filter(p => pacienteCoincide(p, filtroDeLista.pacientes));
+  if(!(DB.patients || []).length) return '';
+  const filtros = FILTROS_DE_PACIENTE.filter(x => !x.soloPagos || puedo('pagos.ver'));
+  return `<div class="filtrosRapidos"><div class="filtroFila"><b>Mostrar</b>
+    <button class="fchip${!filtroPacientesRapido ? ' on' : ''}" onclick="filtroPacientesRapido=''; renderPanel();">
+      Todos <span class="n">${base.length}</span></button>
+    ${filtros.map(x => `<button class="fchip${filtroPacientesRapido === x.v ? ' on' : ''}"
+       onclick="filtroPacientesRapido=filtroPacientesRapido==='${x.v}'?'':'${x.v}'; renderPanel();">
+       ${esc(x.t)} <span class="n">${base.filter(x.f).length}</span></button>`).join('')}
+  </div></div>`;
+}
+
 function viewPacientes(){
+  const rapido = FILTROS_DE_PACIENTE.find(x => x.v === filtroPacientesRapido);
   const filteredPatients = ordenarPacientes(
     filterByActive(DB.patients, 'pacientes')
-      .filter(p => pacienteCoincide(p, filtroDeLista.pacientes)));
+      .filter(p => pacienteCoincide(p, filtroDeLista.pacientes))
+      .filter(p => !rapido || rapido.f(p)));
   const filaDePaciente = p=>{
     // El avance se mira sobre el paquete entero: si lo comparten dos, las
     // sesiones de los dos descuentan de la misma bolsa.
@@ -5707,22 +6088,28 @@ function viewPacientes(){
           <span class="sub">${esc(n.fecha)}</span>`;
       })()}</td>
       <td>${p.birthday? fmtBirthday(p.birthday):'—'}</td>
-      <td style="min-width:220px">
-        <!-- Ocho botones en una sola línea estiran la tabla hasta dejar
-             el teléfono cortado detrás de ellos. Envueltos ocupan tres
-             líneas y el resto de columnas recupera su ancho. -->
-        <div style="display:flex;flex-wrap:wrap;gap:4px">
-        <button class="btn small secondary" onclick="openHistoria('${p.id}')">Historia clínica</button>
-        <button class="btn small secondary" onclick="menuDocumentos('${p.id}')"
-          title="Constancias e informes con el membrete del centro">📄 Documentos</button>
-        <button class="btn small ${p.consentimientoFecha?'secondary':''}" onclick="consentimientoInformado('${p.id}')"
-          title="${p.consentimientoFecha? 'Firmado el '+p.consentimientoFecha : 'Todavía no lo ha firmado'}">
-          ${p.consentimientoFecha? '✓ Consentimiento' : '⚠ Consentimiento'}</button>
-        ${paqueteCompleto && !esAcompanante(p)? `<button class="btn small secondary" onclick="startNewPackage('${p.id}')">🔄 Nuevo paquete</button>`:''}
-        <button class="btn small secondary" onclick="irACobrarPaciente('${p.id}')">Cobrar</button>
-        <button class="btn small secondary" onclick="editPatient('${p.id}')">Editar</button>
-        <button class="btn small secondary" onclick="toggleActive('patients','${p.id}')">${p.active===false?'Habilitar':'Inhabilitar'}</button>
-        <button class="btn small danger" onclick="deletePatient('${p.id}')">Eliminar</button>
+      <td style="min-width:150px">
+        <!-- Ocho botones con texto estiraban la tabla hasta tapar el
+             teléfono. Como íconos ocupan una o dos líneas; lo que hace
+             cada uno se lee al pasar el mouse. La historia clínica, que es
+             lo que más se abre, queda con texto. -->
+        ${puedo('historia.ver') ? `<button class="btn small secondary" style="margin-bottom:4px"
+          onclick="openHistoria('${p.id}')">📋 Historia</button>` : ''}
+        <div class="acciones-ico">
+        <button class="ibtn" onclick="menuDocumentos('${p.id}')"
+          title="Documentos: constancias e informes con el membrete" aria-label="Documentos">📄</button>
+        <button class="ibtn${p.consentimientoFecha ? '' : ' aviso'}" onclick="consentimientoInformado('${p.id}')"
+          title="${p.consentimientoFecha ? 'Consentimiento firmado el ' + p.consentimientoFecha : 'Consentimiento: todavía no lo ha firmado'}"
+          aria-label="Consentimiento informado">${p.consentimientoFecha ? '✅' : '✍️'}</button>
+        ${paqueteCompleto && !esAcompanante(p) && puedo('pagos.ver') ? `<button class="ibtn" onclick="startNewPackage('${p.id}')"
+          title="Nuevo paquete: ya usó todas sus sesiones" aria-label="Nuevo paquete">🔄</button>` : ''}
+        ${puedo('pagos.registrar') ? `<button class="ibtn" onclick="irACobrarPaciente('${p.id}')"
+          title="Cobrar" aria-label="Cobrar">💰</button>` : ''}
+        <button class="ibtn" onclick="editPatient('${p.id}')" title="Editar la ficha" aria-label="Editar">✏️</button>
+        <button class="ibtn" onclick="toggleActive('patients','${p.id}')"
+          title="${p.active === false ? 'Habilitar: vuelve a la lista' : 'Inhabilitar: sale de la lista, sin borrar nada'}"
+          aria-label="${p.active === false ? 'Habilitar' : 'Inhabilitar'}">${p.active === false ? '▶️' : '⏸️'}</button>
+        <button class="ibtn peligro" onclick="deletePatient('${p.id}')" title="Eliminar" aria-label="Eliminar">🗑️</button>
         </div>
       </td>
     </tr>`;
@@ -5782,6 +6169,7 @@ function viewPacientes(){
     </div>
     ${cajaDeBusqueda('pacientes', 'pacientesBuscar',
        '🔍 Filtrar la lista por nombre, DNI, teléfono o apoderado…')}
+    ${barraDeFiltrosDePacientes()}
     <div class="formpanel" id="patientForm">
       <div class="formgrid">
         <div class="field" style="grid-column:1/-1"><label>Nombre del paciente</label><input id="pf_name"></div>
@@ -8487,11 +8875,11 @@ const GRUPOS_CITA = [
   {clave:'sincerrar', titulo:'Ya pasaron y siguen sin cerrar',     orden:'desc', color:'var(--alert)'},
   {clave:'proximas',  titulo:'Próximas',                            orden:'asc',  color:'var(--primary)'},
   {clave:'hechas',    titulo:'Ya atendidas',                        orden:'desc', color:'var(--muted)'},
-  {clave:'canceladas',titulo:'Canceladas',                          orden:'desc', color:'var(--muted)'},
+  {clave:'canceladas',titulo:'Canceladas y faltas',                orden:'desc', color:'var(--muted)'},
 ];
 function grupoDeCita(a, ahora){
   const st = a.status || 'Programada';
-  if(st === 'Cancelada')  return 4;
+  if(st === 'Cancelada' || st === 'No asistió') return 4;   // cerrada: faltó o se canceló
   if(st === 'Completada') return 3;
   const inicio = new Date(`${a.date}T${(a.time||'00:00')}:00`);
   if(isNaN(inicio.getTime())) return 2;
@@ -8612,6 +9000,81 @@ function alternarCitasDeAntes(){
   renderPanel();
 }
 
+/* ============ FILTROS RÁPIDOS DE CITAS ============
+   «¿Qué tengo mañana?», «¿quién faltó este mes?», «¿cuáles son a
+   domicilio?» se respondían leyendo la lista entera. Ahora son un toque.
+   Los filtros se suman entre sí y con el buscador, y cada botón dice
+   cuántas hay, para no tocar uno que va a dejar la lista vacía. */
+const ESTADOS_DE_CITA = ['Programada','Confirmada','Completada','Cancelada','No asistió','Reprogramada'];
+const filtroCitas = {periodo:'', desde:'', hasta:'', estado:'', modalidad:'', tipo:''};
+const PERIODOS_CITA = [
+  ['', 'Todas'], ['hoy', 'Hoy'], ['manana', 'Mañana'], ['semana', 'Esta semana'],
+  ['prox7', 'Próx. 7 días'], ['mes', 'Este mes'], ['rango', 'Elegir fechas…'],
+];
+
+function rangoDelPeriodo(p){
+  const hoy = todayISO();
+  if(p === 'hoy') return [hoy, hoy];
+  if(p === 'manana'){ const m = sumarDias(hoy, 1); return [m, m]; }
+  if(p === 'semana'){ const l = lunesDe(hoy); return [l, sumarDias(l, 6)]; }
+  if(p === 'prox7') return [hoy, sumarDias(hoy, 6)];
+  if(p === 'mes'){ const d = fechaDeIso(hoy); return [hoy.slice(0, 8) + '01', isoDe(new Date(d.getFullYear(), d.getMonth() + 1, 0))]; }
+  if(p === 'rango') return [filtroCitas.desde || '0000-00-00', filtroCitas.hasta || '9999-12-31'];
+  return null;
+}
+
+/* Aplica todos los filtros menos `salvo`: así cada grupo de botones
+   cuenta lo que quedaría si se tocara, con los demás filtros puestos. */
+function filtrarCitasRapido(lista, salvo){
+  const f = filtroCitas;
+  const r = salvo === 'periodo' ? null : rangoDelPeriodo(f.periodo);
+  return lista.filter(a =>
+    (!r || (a.date >= r[0] && a.date <= r[1]))
+    && (salvo === 'estado'    || !f.estado    || a.status === f.estado)
+    && (salvo === 'modalidad' || !f.modalidad || a.modality === f.modalidad)
+    && (salvo === 'tipo'      || !f.tipo      || (a.tipoSesion || 'Terapia') === f.tipo));
+}
+
+function ponerFiltroCita(campo, valor){
+  filtroCitas[campo] = filtroCitas[campo] === valor ? '' : valor;
+  if(campo === 'periodo' && valor === 'rango' && !filtroCitas.desde){
+    filtroCitas.desde = todayISO(); filtroCitas.hasta = sumarDias(todayISO(), 30);
+  }
+  renderPanel();
+}
+
+function limpiarFiltrosCita(){
+  Object.keys(filtroCitas).forEach(k => filtroCitas[k] = '');
+  renderPanel();
+}
+
+function barraDeFiltrosDeCitas(){
+  const base = (DB.appointments || []).filter(a => !esCitaAjena(a));
+  if(!base.length) return '';
+  const f = filtroCitas;
+  const contar = (salvo, campo, valor) => filtrarCitasRapido(base, salvo).filter(a =>
+    campo === 'periodo' ? (() => { const r = rangoDelPeriodo(valor); return !r || (a.date >= r[0] && a.date <= r[1]); })()
+    : campo === 'tipo' ? (a.tipoSesion || 'Terapia') === valor
+    : (campo === 'estado' ? a.status : a.modality) === valor).length;
+  const chip = (campo, valor, texto, color) => {
+    const n = valor === '' && campo === 'periodo' ? '' : contar(campo, campo, valor);
+    return `<button class="fchip${f[campo] === valor && (valor || campo === 'periodo') ? ' on' : ''}"
+      onclick="ponerFiltroCita('${campo}','${valor}')">${color ? `<span class="pto" style="background:${color}"></span>` : ''}${
+      esc(texto)}${n !== '' && valor !== 'rango' ? ` <span class="n">${n}</span>` : ''}</button>`;
+  };
+  const algo = Object.values(f).some(v => v);
+  return `<div class="filtrosRapidos">
+    <div class="filtroFila"><b>Período</b>${PERIODOS_CITA.map(([v, t]) => chip('periodo', v, t)).join('')}
+      ${f.periodo === 'rango' ? `<span style="display:inline-flex;gap:6px;align-items:center">
+        <input type="date" value="${f.desde}" style="width:auto" onchange="filtroCitas.desde=this.value; renderPanel();">
+        → <input type="date" value="${f.hasta}" style="width:auto" onchange="filtroCitas.hasta=this.value; renderPanel();"></span>` : ''}</div>
+    <div class="filtroFila"><b>Estado</b>${ESTADOS_DE_CITA.map(s => chip('estado', s, s, CAL_COLOR[s])).join('')}</div>
+    <div class="filtroFila"><b>Modalidad</b>${['Presencial','Virtual','Domicilio'].map(m => chip('modalidad', m, m)).join('')}</div>
+    <div class="filtroFila"><b>Sesión</b>${TIPOS_DE_SESION.map(t => chip('tipo', t.clave, t.etiqueta)).join('')}
+      ${algo ? '<button class="btn small secondary" style="margin-left:auto" onclick="limpiarFiltrosCita()">✕ Limpiar filtros</button>' : ''}</div>
+  </div>`;
+}
+
 function viewCitas(){
   const ahora = new Date();
   const clave = a => (a.date||'') + (a.time||'');
@@ -8622,7 +9085,7 @@ function viewCitas(){
   // llama con un comprobante en la mano y no se acuerda del día.
   // Las de otros profesionales llegan sin nombre, solo para que la
   // agenda no se pise. No son suyas: no van en su lista.
-  const agenda = (DB.appointments||[]).filter(a => !esCitaAjena(a));
+  const agenda = filtrarCitasRapido((DB.appointments||[]).filter(a => !esCitaAjena(a)));
   const coincidentes = !q.trim() ? agenda : agenda.filter(a =>
     personasEnLaCita(a).some(id => pacienteCoincide(DB.patients.find(p=>p.id===id), q))
     || pacienteCoincide({name: findName(DB.professionals, a.professionalId)}, q)
@@ -8737,7 +9200,7 @@ function filaDeCita(a, grupo){
     </td>
     <td style="white-space:nowrap">
       <select onchange="handleStatusChange('${a.id}',this.value)" style="width:auto">
-        ${['Programada','Confirmada','Reprogramada','Completada','Cancelada'].map(s=>`<option ${a.status===s?'selected':''}>${s}</option>`).join('')}
+        ${['Programada','Confirmada','Reprogramada','Completada','No asistió','Cancelada'].map(s=>`<option ${a.status===s?'selected':''}>${s}</option>`).join('')}
       </select>
       <br><button class="btn small secondary" onclick="editAppt('${a.id}')">Editar</button>
       <button class="btn small danger" onclick="deleteAppt('${a.id}')">Eliminar</button>
@@ -9456,7 +9919,7 @@ function viewCitasHtml(rows, visibles, avisoDeAntes){
           </select>
         </div>
         <div class="field"><label>Estado</label>
-          <select id="af_status"><option>Programada</option><option>Confirmada</option><option>Reprogramada</option><option>Completada</option><option>Cancelada</option></select>
+          <select id="af_status"><option>Programada</option><option>Confirmada</option><option>Reprogramada</option><option>Completada</option><option>No asistió</option><option>Cancelada</option></select>
           <p class="hint" id="af_statusHint" style="display:none">El estado se cambia desde la tabla de Citas, no aquí (para no descuadrar el conteo de sesiones).</p>
         </div>
       </div>
@@ -9474,13 +9937,15 @@ function viewCitasHtml(rows, visibles, avisoDeAntes){
     </div>
     ${total? cajaDeBusqueda('citas', 'citasBuscar',
         '🔍 Buscar por paciente, DNI, teléfono, apoderado o profesional…') : ''}
+    ${barraDeFiltrosDeCitas()}
     ${resumenDePacienteEnCitas(lista)}
     ${avisoDeAntes || ''}
     <div class="tablewrap">
       ${rows? `<table><tr><th>Fecha/Hora</th><th>Paciente</th><th>Profesional</th><th>Modalidad</th><th>Estado</th><th>Cobro</th><th>Recordatorio</th><th></th></tr>${rows}</table>`
       : (total
-          ? `<div class="empty">Ninguna cita coincide con «${esc(filtroDeLista.citas)}».
-               <button class="btn small secondary" onclick="filtrarLista('citas','','citasBuscar')">Ver todas</button></div>`
+          ? `<div class="empty">Ninguna cita coincide con ${filtroDeLista.citas
+                 ? `«${esc(filtroDeLista.citas)}»` : 'esos filtros'}.
+               <button class="btn small secondary" onclick="filtrarLista('citas','','citasBuscar'); limpiarFiltrosCita();">Ver todas</button></div>`
           : `<div class="empty">${DB.patients.length? 'Aún no hay citas registradas.' : 'Primero agrega pacientes para poder crear citas.'}</div>`)}
     </div>
   `;
@@ -10896,14 +11361,20 @@ function viewProfesionales(){
           : ''}
       </td>
       <td>${pr.birthday? fmtBirthday(pr.birthday):'—'}</td>
-      <td><div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;width:250px;white-space:normal">
-        <button class="btn small" onclick="abrirRolProfesional('${pr.id}')">📋 Enviarle su rol</button>
-        <button class="btn small secondary" onclick="showAvailability('${pr.id}')">📅 Ver disponibilidad</button>
-        <button class="btn small secondary" onclick="editProf('${pr.id}')">Editar</button>
+      <td><div style="width:230px;white-space:normal">
+        <div class="acciones-ico" style="margin-bottom:5px">
+        <button class="ibtn" onclick="abrirRolProfesional('${pr.id}')" title="Enviarle su rol de pacientes" aria-label="Enviarle su rol">📋</button>
+        <button class="ibtn" onclick="showAvailability('${pr.id}')" title="Ver su disponibilidad" aria-label="Ver disponibilidad">📅</button>
+        <button class="ibtn" onclick="editProf('${pr.id}')" title="Editar la ficha" aria-label="Editar">✏️</button>
+        <button class="ibtn" onclick="toggleActive('professionals','${pr.id}')"
+          title="${pr.active===false?'Habilitar':'Inhabilitar: sale de la lista, sin borrar nada'}"
+          aria-label="${pr.active===false?'Habilitar':'Inhabilitar'}">${pr.active===false?'▶️':'⏸️'}</button>
+        <button class="ibtn peligro" onclick="deleteProf('${pr.id}')" title="Eliminar" aria-label="Eliminar">🗑️</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
         ${botonDeAcceso(pr.id, 'professionals')}
         ${botonDeFichaPropia(pr.id)}
-        <button class="btn small secondary" onclick="toggleActive('professionals','${pr.id}')">${pr.active===false?'Habilitar':'Inhabilitar'}</button>
-        <button class="btn small danger" onclick="deleteProf('${pr.id}')">Eliminar</button>
+        </div>
       </div></td>
     </tr>`;
   }).join('');
@@ -15241,6 +15712,8 @@ function openCenterInfoModal(){
   document.getElementById('ci_latePenaltyPercent').value = DB.centerInfo.latePenaltyPercent ?? 10;
   document.getElementById('ci_includePolicy').value = String(DB.centerInfo.includePolicy!==false);
   document.getElementById('ci_apiPeruToken').value = DB.centerInfo.apiPeruToken||'';
+  document.getElementById('ci_anthropicKey').value = '';
+  document.getElementById('ci_asistenteEstado').textContent = DB.centerInfo.asistenteConfigurado ? '· ✓ ya hay una clave guardada' : '· todavía no hay ninguna';
   const auth = DB.authConfig || DEFAULT_AUTH_CONFIG;
   document.getElementById('ci_authEnabled').value = String(!!auth.enabled);
   document.getElementById('ci_authUsername').value = auth.username||'';
@@ -15524,6 +15997,7 @@ async function saveCenterInfo(){
     latePenaltyPercent: Number(document.getElementById('ci_latePenaltyPercent').value)||10,
     includePolicy: document.getElementById('ci_includePolicy').value==='true',
     apiPeruToken: document.getElementById('ci_apiPeruToken').value.trim(),
+    anthropicKey: document.getElementById('ci_anthropicKey').value.trim(),
   };
   const authEnabled = document.getElementById('ci_authEnabled').value==='true';
   const authUser = document.getElementById('ci_authUsername').value.trim();
@@ -16430,7 +16904,231 @@ function exportExpensesCSV(){
 }
 
 /* ===================== CALENDARIO ===================== */
+
+/* La agenda en cuadrícula: semana, mes o día.
+
+   La lista de Citas responde «¿qué citas hay?»; esta responde «¿cómo
+   está la semana?» —dónde hay huecos, qué día está cargado, a qué hora
+   le queda sitio a cada una—, que es lo que se pregunta al agendar. Cada
+   cita es un bloque en su hora con el color de su estado; tocarlo la
+   abre, y tocar un hueco vacío arma una cita nueva en ese día y hora.
+
+   Las citas de otras profesionales llegan sin paciente (`ajena`) y se
+   pintan rayadas como «Ocupado»: no son suyas, pero el consultorio sí
+   está tomado. Los cumpleaños no se pierden: van como 🎂 en su día, y la
+   lista de siempre sigue en la vista «Cumpleaños». */
+let calVista = 'semana';           // 'semana' | 'mes' | 'dia' | 'cumples'
+let calFecha = null;               // AAAA-MM-DD de referencia
+let calProf  = '';                 // '' = todas (solo quien ve todo el centro)
+const CAL_COLOR = {
+  'Programada':'var(--primary)', 'Confirmada':'var(--ok)', 'Completada':'#7C8C94',
+  'Cancelada':'var(--alert)', 'Reprogramada':'var(--accent)', 'No asistió':'#C078A8',
+};
+const CAL_ALTO_HORA = 56;          // px por hora en semana y día
+
+function isoDe(d){ return fechaLocalISO(d); }
+function fechaDeIso(iso){ const [a, m, d] = iso.split('-').map(Number); return new Date(a, m - 1, d); }
+function sumarDias(iso, n){ const d = fechaDeIso(iso); d.setDate(d.getDate() + n); return isoDe(d); }
+function lunesDe(iso){ const d = fechaDeIso(iso); const w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return isoDe(d); }
+function minutosDe(hhmm){ const [h, m] = String(hhmm || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+
+function citasDelCalendario(){
+  return (DB.appointments || []).filter(a => a.date
+    && (!calProf || esCitaAjena(a) || a.professionalId === calProf));
+}
+
+function cumpleanosDelDia(iso){
+  const md = iso.slice(5);
+  return [...(DB.patients || []), ...(DB.professionals || [])]
+    .filter(p => p.active !== false && p.birthday && String(p.birthday).slice(-5) === md)
+    .map(p => p.name);
+}
+
+/* Bloques que se pisan en el tiempo van lado a lado, no uno encima de
+   otro: si no, la segunda sesión de las 3 quedaba escondida debajo. */
+function carrilesDelDia(citas, dura){
+  const ev = citas.map(a => ({a, ini: minutosDe(a.time), fin: minutosDe(a.time) + dura}))
+                  .sort((x, y) => x.ini - y.ini);
+  const grupos = []; let g = null;
+  ev.forEach(e => {
+    if(!g || e.ini >= g.fin){ g = {fin: e.fin, ev: []}; grupos.push(g); }
+    g.fin = Math.max(g.fin, e.fin); g.ev.push(e);
+  });
+  grupos.forEach(gr => {
+    const finCarril = [];
+    gr.ev.forEach(e => {
+      let c = finCarril.findIndex(f => f <= e.ini);
+      if(c < 0){ c = finCarril.length; finCarril.push(0); }
+      finCarril[c] = e.fin; e.carril = c;
+    });
+    gr.ev.forEach(e => e.carriles = finCarril.length);
+  });
+  return ev;
+}
+
+function bloqueDeCita(e, desdeMin){
+  const a = e.a;
+  const top = (e.ini - desdeMin) / 60 * CAL_ALTO_HORA;
+  const alto = Math.max(22, (e.fin - e.ini) / 60 * CAL_ALTO_HORA - 2);
+  const ancho = 100 / e.carriles;
+  const pos = `top:${top}px;height:${alto}px;left:calc(${e.carril * ancho}% + 2px);width:calc(${ancho}% - 4px)`;
+  if(esCitaAjena(a)){
+    return `<div class="calCita ajena" style="${pos}" title="Ocupado: sesión de otra profesional">
+      <b>${esc(a.time || '')} · Ocupado</b>${a.room ? esc(a.room) : ''}</div>`;
+  }
+  const p = DB.patients.find(x => x.id === a.patientId);
+  const pr = DB.professionals.find(x => x.id === a.professionalId);
+  const apagada = a.status === 'Cancelada' || a.status === 'Reprogramada' ? ' apagada' : '';
+  const titulo = `${a.time} · ${p ? p.name : '—'} · ${a.status}${pr ? ' · ' + pr.name : ''}${a.modality ? ' · ' + a.modality : ''}`;
+  return `<div class="calCita${apagada}" style="${pos};--c:${CAL_COLOR[a.status] || 'var(--primary)'}"
+      title="${esc(titulo)}" onclick="abrirCitaDesdeCalendario('${a.id}')">
+    <b>${esc(a.time || '')} ${esc(p ? nombreDePila(p.name) + ' ' + (String(p.name).split(/\s+/)[1] || '') : '—')}</b>
+    ${alto > 34 ? `<span>${esc(a.modality || '')}${a.room ? ' · ' + esc(a.room) : ''}${
+      !calProf && puedo('ver.todo') && pr ? ' · ' + esc(nombreDePila(pr.name)) : ''}</span>` : ''}
+  </div>`;
+}
+
+function cuadriculaDeHoras(dias){
+  const dura = Number((DB.centerInfo || {}).sessionMinutes || 60);
+  const citas = citasDelCalendario().filter(a => dias.includes(a.date) && a.time);
+  // Las horas que se muestran: de 8 a 20, estiradas si hay citas fuera.
+  let desde = 8 * 60, hasta = 20 * 60;
+  citas.forEach(a => { desde = Math.min(desde, Math.floor(minutosDe(a.time) / 60) * 60);
+                       hasta = Math.max(hasta, Math.ceil((minutosDe(a.time) + dura) / 60) * 60); });
+  const horas = []; for(let m = desde; m < hasta; m += 60) horas.push(m);
+  const hoy = todayISO();
+  const cols = `56px repeat(${dias.length}, minmax(${dias.length > 1 ? 110 : 260}px, 1fr))`;
+  const ahora = new Date(); const minAhora = ahora.getHours() * 60 + ahora.getMinutes();
+  const puedeAgendar = puedo('citas.editar');
+
+  const cab = `<div class="calCab" style="grid-template-columns:${cols}"><div></div>${dias.map(iso => {
+    const d = fechaDeIso(iso);
+    const cumple = cumpleanosDelDia(iso);
+    return `<div class="${iso === hoy ? 'hoy' : ''}"><b>${d.getDate()}</b>${
+      d.toLocaleDateString('es-PE', {weekday: 'short'})}${cumple.length
+      ? ` <span title="Cumpleaños: ${esc(cumple.join(', '))}">🎂</span>` : ''}</div>`;
+  }).join('')}</div>`;
+
+  const cuerpo = `<div class="calCuerpo" style="grid-template-columns:${cols};--h-hora:${CAL_ALTO_HORA}px">
+    <div class="calHoras">${horas.map(m => `<div>${String(m / 60).padStart(2, '0')}:00</div>`).join('')}</div>
+    ${dias.map(iso => {
+      const delDia = citas.filter(a => a.date === iso);
+      const huecos = puedeAgendar ? horas.map((m, i) =>
+        `<div class="hueco" style="top:${i * CAL_ALTO_HORA}px;height:${CAL_ALTO_HORA}px"
+              title="Agendar el ${esc(fechaEnPalabras(iso))} a las ${String(m / 60).padStart(2, '0')}:00"
+              onclick="nuevaCitaDesdeCalendario('${iso}','${String(m / 60).padStart(2, '0')}:00')"></div>`).join('') : '';
+      const linea = iso === hoy && minAhora >= desde && minAhora <= hasta
+        ? `<div class="calAhora" style="top:${(minAhora - desde) / 60 * CAL_ALTO_HORA}px"></div>` : '';
+      return `<div class="calDia${iso === hoy ? ' hoy' : ''}" style="height:${horas.length * CAL_ALTO_HORA}px">
+        ${huecos}${carrilesDelDia(delDia, dura).map(e => bloqueDeCita(e, desde)).join('')}${linea}</div>`;
+    }).join('')}
+  </div>`;
+  return `<div class="calGrilla">${cab}${cuerpo}</div>`;
+}
+
+function vistaDeMes(iso){
+  const primero = iso.slice(0, 8) + '01';
+  const inicio = lunesDe(primero);
+  const mes = iso.slice(0, 7);
+  const hoy = todayISO();
+  const citas = citasDelCalendario();
+  const dias = []; for(let i = 0; i < 42; i++) dias.push(sumarDias(inicio, i));
+  // Si la sexta semana es toda del mes siguiente, sobra.
+  const visibles = dias.slice(35).every(d => d.slice(0, 7) !== mes) ? dias.slice(0, 35) : dias;
+  const nombres = ['lun','mar','mié','jue','vie','sáb','dom'];
+  return `<div class="calGrilla"><div class="calMes">
+    ${nombres.map(n => `<div class="cab">${n}</div>`).join('')}
+    ${visibles.map(d => {
+      const delDia = citas.filter(a => a.date === d).sort((x, y) => String(x.time).localeCompare(String(y.time)));
+      const cumple = cumpleanosDelDia(d);
+      return `<div class="celda${d.slice(0, 7) !== mes ? ' fuera' : ''}${d === hoy ? ' hoy' : ''}"
+          onclick="calVista='dia'; calFecha='${d}'; renderPanel();" title="Ver el día">
+        <span class="num">${Number(d.slice(8))}</span>${cumple.length ? ` <span title="Cumpleaños: ${esc(cumple.join(', '))}">🎂</span>` : ''}
+        ${delDia.slice(0, 3).map(a => {
+          const p = DB.patients.find(x => x.id === a.patientId);
+          return `<div class="item" style="--c:${esCitaAjena(a) ? '#8a97a0' : (CAL_COLOR[a.status] || 'var(--primary)')}">${
+            esc(a.time || '')} ${esCitaAjena(a) ? 'Ocupado' : esc(p ? nombreDePila(p.name) : '—')}</div>`;
+        }).join('')}
+        ${delDia.length > 3 ? `<div class="hint" style="font-size:11px">+ ${delDia.length - 3} más</div>` : ''}
+      </div>`;
+    }).join('')}
+  </div></div>`;
+}
+
+function moverCalendario(paso){
+  if(paso === 0){ calFecha = todayISO(); }
+  else if(calVista === 'mes'){ const d = fechaDeIso(calFecha); d.setDate(1); d.setMonth(d.getMonth() + paso); calFecha = isoDe(d); }
+  else calFecha = sumarDias(calFecha, paso * (calVista === 'dia' ? 1 : 7));
+  renderPanel();
+}
+
+function abrirCitaDesdeCalendario(id){
+  currentTab = 'citas'; renderTabs(); renderPanel();
+  setTimeout(() => editAppt(id), 60);
+}
+
+function nuevaCitaDesdeCalendario(fecha, hora){
+  irANuevaCita();
+  setTimeout(() => {
+    const f = document.getElementById('af_date'), h = document.getElementById('af_time');
+    if(f) f.value = fecha;
+    if(h) h.value = hora;
+    const pr = document.getElementById('af_prof');
+    if(pr && calProf) pr.value = calProf;
+    if(typeof checkProfAvailabilityHint === 'function') checkProfAvailabilityHint();
+  }, 140);
+}
+
 function viewCalendario(){
+  if(!calFecha) calFecha = todayISO();
+  const vistas = [['semana','Semana'],['mes','Mes'],['dia','Día'],['cumples','🎂 Cumpleaños']];
+  const barraVistas = `<div class="calVistas">${vistas.map(([v, t]) =>
+    `<button class="${calVista === v ? 'on' : ''}" onclick="calVista='${v}'; renderPanel();">${t}</button>`).join('')}</div>`;
+  if(calVista === 'cumples'){
+    return `<div class="calBarra"><span class="calTitulo">Cumpleaños y festividades</span>${barraVistas}</div>`
+         + viewCumpleanos();
+  }
+  let titulo, cuerpo;
+  if(calVista === 'mes'){
+    const t = fechaDeIso(calFecha).toLocaleDateString('es-PE', {month: 'long', year: 'numeric'});
+    titulo = t.charAt(0).toUpperCase() + t.slice(1);
+    cuerpo = vistaDeMes(calFecha);
+  } else if(calVista === 'dia'){
+    const t = fechaDeIso(calFecha).toLocaleDateString('es-PE', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+    titulo = t.charAt(0).toUpperCase() + t.slice(1);
+    cuerpo = cuadriculaDeHoras([calFecha]);
+  } else {
+    const lun = lunesDe(calFecha), dom = sumarDias(lun, 6);
+    const dl = fechaDeIso(lun), dd = fechaDeIso(dom);
+    const mes = d => d.toLocaleDateString('es-PE', {month: 'long'}).toLowerCase();
+    titulo = dl.getMonth() === dd.getMonth()
+      ? `${dl.getDate()} – ${dd.getDate()} de ${mes(dd)} ${dd.getFullYear()}`
+      : `${dl.getDate()} de ${mes(dl)} – ${dd.getDate()} de ${mes(dd)} ${dd.getFullYear()}`;
+    const dias = []; for(let i = 0; i < 7; i++) dias.push(sumarDias(lun, i));
+    cuerpo = cuadriculaDeHoras(dias);
+  }
+  const profs = puedo('ver.todo') ? (DB.professionals || []).filter(p => p.active !== false) : [];
+  return `
+    <div class="calBarra">
+      <button class="btn small secondary" onclick="moverCalendario(0)">Hoy</button>
+      <button class="btn small secondary" onclick="moverCalendario(-1)" aria-label="Anterior">‹</button>
+      <button class="btn small secondary" onclick="moverCalendario(1)" aria-label="Siguiente">›</button>
+      <span class="calTitulo">${esc(titulo)}</span>
+      ${profs.length > 1 ? `<select style="width:auto" onchange="calProf=this.value; renderPanel();">
+        <option value="">Todas las profesionales</option>
+        ${profs.map(p => `<option value="${p.id}"${calProf === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+      </select>` : ''}
+      ${barraVistas}
+    </div>
+    ${cuerpo}
+    <div class="calLeyenda">${Object.entries(CAL_COLOR).map(([k, c]) =>
+      `<span style="--c:${c}"><i></i>${k}</span>`).join('')}
+      <span style="--c:#8a97a0"><i></i>Ocupado (otra profesional)</span>
+      ${puedo('citas.editar') && calVista !== 'mes' ? '<span class="hint">Toca un espacio vacío para agendar ahí.</span>' : ''}
+    </div>`;
+}
+
+function viewCumpleanos(){
   const items = [...DB.patients.map(p=>({name:p.name,tipo:'Paciente',date:p.birthday,personId:p.id,active:p.active})),
                  ...DB.professionals.map(p=>({name:p.name,tipo:'Profesional',date:p.birthday,personId:p.id,active:p.active})),
                  ...DB.practicantes.map(p=>({name:p.name,tipo:'Practicante',date:p.birthday,personId:p.id,active:p.active})),
@@ -27432,6 +28130,136 @@ function bloqueDeEscalas(patientId){
   </div>`;
 }
 
+/* ================= ASISTENTE DE IA PARA LA NOTA =================
+   Pegar notas → «Generar campos» → ver la propuesta y los hallazgos →
+   «Aplicar campos» la pone en el formulario → ella revisa, corrige y
+   guarda con el botón de siempre. Nada se guarda solo: si cierra la
+   ventana sin guardar, no queda rastro en la historia. Lo que hace el
+   servidor está en src/Asistente.php. */
+let propuestaIA = null;
+
+function abrirAsistenteDeNota(){
+  const p = document.getElementById('ia_panel');
+  const abierto = p.style.display !== 'none';
+  p.style.display = abierto ? 'none' : 'block';
+  document.getElementById('ia_abrir').textContent = abierto ? 'Usar el asistente' : 'Cerrar';
+  if(!abierto) document.getElementById('ia_notas').focus();
+}
+
+async function generarCamposConIA(){
+  const notas = (document.getElementById('ia_notas').value || '').trim();
+  const caja = document.getElementById('ia_resultado');
+  const btn = document.getElementById('ia_generar');
+  if(notas.length < 20){ caja.innerHTML = '<p class="hint alert">Pega primero las notas de la sesión.</p>'; return; }
+  btn.disabled = true; btn.textContent = 'Ordenando tus notas…';
+  caja.innerHTML = '<p class="hint">Esto suele tardar entre 10 y 40 segundos.</p>';
+  try{
+    const r = await fetch(`${API_URL}?accion=asistente_nota`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pacienteId: currentHistoryPatientId, notas,
+                            fecha: (document.getElementById('hc_evoFecha')||{}).value || todayISO()}),
+    });
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error || 'El asistente no pudo responder.');
+    propuestaIA = j.propuesta;
+    caja.innerHTML = vistaDePropuestaIA(propuestaIA);
+  }catch(e){
+    caja.innerHTML = `<p class="hint alert">${esc(e.message || 'No se pudo conectar con el asistente.')}</p>`;
+  }finally{
+    btn.disabled = false; btn.textContent = 'Generar campos de nuevo';
+  }
+}
+
+/* El modo gratuito. El servidor tapa los datos y arma el pedido; ella
+   lo pega en su cuenta de claude.ai y trae la respuesta. Los nombres
+   vuelven a ponerse acá, con el mapa que mandó el servidor: en claude.ai
+   nunca estuvieron. */
+let vueltaIA = {};
+
+async function copiarParaClaude(){
+  const notas = (document.getElementById('ia_notas').value || '').trim();
+  const caja = document.getElementById('ia_resultado');
+  if(notas.length < 20){ caja.innerHTML = '<p class="hint alert">Pega primero las notas de la sesión.</p>'; return; }
+  try{
+    const r = await fetch(`${API_URL}?accion=asistente_copiar`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pacienteId: currentHistoryPatientId, notas,
+                            fecha: (document.getElementById('hc_evoFecha')||{}).value || todayISO()}),
+    });
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error || 'No se pudo preparar el texto.');
+    vueltaIA = j.vuelta || {};
+    try{ await navigator.clipboard.writeText(j.texto); }
+    catch(e){ caja.innerHTML = `<p class="hint">No se pudo copiar solo. Selecciónalo y cópialo:</p>
+      <textarea rows="6" readonly onclick="this.select()">${esc(j.texto)}</textarea>`; }
+    document.getElementById('ia_pegar').style.display = 'block';
+    if(!caja.innerHTML) caja.innerHTML = `<p class="hint" style="color:var(--ok)">✓ Copiado, ya sin nombres ni DNI.
+      Ahora abre claude.ai, pégalo, envíalo y copia la respuesta en el paso 3.</p>`;
+    showToast('Copiado para Claude.');
+  }catch(e){
+    caja.innerHTML = `<p class="hint alert">${esc(e.message || 'No se pudo conectar con el servidor.')}</p>`;
+  }
+}
+
+function leerRespuestaDeClaude(){
+  const crudo = (document.getElementById('ia_respuesta').value || '');
+  const caja = document.getElementById('ia_resultado');
+  const ini = crudo.indexOf('{'), fin = crudo.lastIndexOf('}');
+  let j = null;
+  try{ if(ini >= 0 && fin > ini) j = JSON.parse(crudo.slice(ini, fin + 1)); }catch(e){ j = null; }
+  if(!j || typeof j !== 'object'){
+    caja.innerHTML = `<p class="hint alert">No reconozco esa respuesta. Copia <b>toda</b> la respuesta de Claude:
+      tiene que empezar con { y terminar con }. Si Claude escribió otra cosa, pídele «responde solo con el JSON».</p>`;
+    return;
+  }
+  const volver = t => Object.entries(vueltaIA).reduce((s, [m, n]) => s.split(m).join(n), String(t || ''));
+  propuestaIA = {
+    s: volver(j.subjetivo), o: volver(j.objetivo), a: volver(j.analisis), p: volver(j.plan),
+    hallazgos: (Array.isArray(j.hallazgos) ? j.hallazgos : []).map(h => ({texto: volver(h.texto), tipo: h.tipo || 'clinico'})),
+    faltantes: (Array.isArray(j.faltantes) ? j.faltantes : []).map(volver),
+  };
+  caja.innerHTML = vistaDePropuestaIA(propuestaIA);
+}
+
+function vistaDePropuestaIA(p){
+  const tipo = {riesgo:['alert','⚠ Riesgo'], clinico:['warn','Clínico'], seguimiento:['neutral','Seguimiento']};
+  const campo = (letra, titulo, texto) => `<div style="margin:8px 0"><b>${letra} — ${titulo}</b>
+    <p style="white-space:pre-wrap;margin:3px 0 0">${esc(texto || '—')}</p></div>`;
+  const riesgo = (p.hallazgos||[]).some(h => h.tipo === 'riesgo');
+  return `<div class="card" style="margin-top:12px;${riesgo ? 'border-color:var(--alert)' : ''}">
+    ${(p.hallazgos||[]).length ? `<h4 style="margin:0 0 6px">Hallazgos a tener en cuenta</h4>
+      <ul style="margin:0 0 10px;padding-left:18px">${p.hallazgos.map(h => {
+        const [c, t] = tipo[h.tipo] || tipo.clinico;
+        return `<li style="margin:4px 0"><span class="chip ${c}">${t}</span> ${esc(h.texto)}</li>`;
+      }).join('')}</ul>` : ''}
+    ${riesgo ? `<p class="hint alert" style="margin:0 0 10px">Hay un posible indicador de riesgo. Revísalo antes de
+      cerrar la sesión y, si corresponde, márcalo en el examen mental.</p>` : ''}
+    <h4 style="margin:0">Propuesta para la nota</h4>
+    ${campo('S','Subjetivo',p.s)}${campo('O','Objetivo',p.o)}${campo('A','Análisis',p.a)}${campo('P','Plan',p.p)}
+    ${(p.faltantes||[]).length ? `<p class="hint" style="margin:8px 0 0"><b>Te faltó anotar:</b> ${p.faltantes.map(esc).join(' · ')}</p>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="btn" onclick="aplicarCamposIA()">Aplicar campos</button>
+      <button class="btn secondary" onclick="document.getElementById('ia_resultado').innerHTML=''; propuestaIA=null;">Descartar</button>
+    </div>
+    <p class="hint" style="margin:8px 0 0">Es un borrador: revisa, corrige lo que haga falta y guarda con
+      «+ Agregar nota de sesión».</p>
+  </div>`;
+}
+
+function aplicarCamposIA(){
+  const p = propuestaIA; if(!p) return;
+  const poner = (id, v) => {
+    const el = document.getElementById(id); if(!el) return;
+    // Si ya había algo escrito a mano, no se pisa: se agrega debajo.
+    el.value = el.value.trim() ? el.value.trim() + '\n\n' + (v || '') : (v || '');
+    el.rows = Math.min(10, Math.max(3, Math.ceil(el.value.length / 90)));
+  };
+  poner('hc_evoS', p.s); poner('hc_evoO', p.o); poner('hc_evoA', p.a); poner('hc_evoP', p.p);
+  showToast('Campos aplicados. Revísalos y guarda la nota.');
+  const s = document.getElementById('hc_evoS');
+  if(s){ s.scrollIntoView({block:'center', behavior:'smooth'}); s.focus(); }
+}
+
 function viewHistoria(){
   const patient = DB.patients.find(p=>p.id===currentHistoryPatientId);
   if(!patient || !currentHistoriaData){
@@ -27636,6 +28464,32 @@ function viewHistoria(){
         <div id="hc_evoAviso" style="margin-top:4px"></div>
       </div>
     </div>
+    ${STORAGE_MODE === 'api' && puedo('historia.editar') ? `
+    <div class="iaCaja">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
+        <div><b>✨ Asistente de IA</b>
+          <span class="hint">Pega tus notas de la sesión y te propone los campos S-O-A-P.</span></div>
+        <button class="btn small secondary" onclick="abrirAsistenteDeNota()" id="ia_abrir">Usar el asistente</button>
+      </div>
+      <div id="ia_panel" style="display:none;margin-top:10px">
+        <textarea id="ia_notas" rows="7" placeholder="Pega aquí lo que anotaste en la sesión, tal cual: frases sueltas, abreviaturas, lo que dijo, lo que observaste, lo que quedó para la próxima…"></textarea>
+        <p class="hint" style="margin:6px 0">Antes de salir del centro se cambian el nombre, el DNI, el teléfono y el
+          correo del paciente y de sus apoderados por marcadores. Solo van estas notas y la edad. Tú revisas y guardas:
+          el asistente no guarda ni firma nada.</p>
+        ${(DB.centerInfo||{}).asistenteConfigurado
+          ? `<button class="btn" id="ia_generar" onclick="generarCamposConIA()">Generar campos</button>
+             <span class="hint"> o, sin gastar, </span>` : ''}
+        <button class="btn ${(DB.centerInfo||{}).asistenteConfigurado ? 'secondary' : ''}" id="ia_copiar"
+          onclick="copiarParaClaude()">1 · Copiar para Claude</button>
+        <a class="btn secondary" href="https://claude.ai/new" target="_blank" rel="noopener">2 · Abrir claude.ai</a>
+        <div id="ia_pegar" style="display:none;margin-top:10px">
+          <label><b>3 · Pega aquí la respuesta de Claude</b></label>
+          <textarea id="ia_respuesta" rows="4" placeholder="Pega la respuesta completa que te dio Claude (empieza con { )"></textarea>
+          <button class="btn" style="margin-top:6px" onclick="leerRespuestaDeClaude()">Leer respuesta</button>
+        </div>
+        <div id="ia_resultado"></div>
+      </div>
+    </div>` : ''}
     <div class="field"><label>S — Subjetivo (lo que refiere el paciente)</label><textarea id="hc_evoS" rows="2"></textarea></div>
     <div class="field"><label>O — Objetivo (observación del profesional)</label><textarea id="hc_evoO" rows="2"></textarea></div>
     <div class="field"><label>A — Análisis / evaluación clínica</label><textarea id="hc_evoA" rows="2"></textarea></div>
@@ -28581,7 +29435,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-11-17a · permisos por persona, mi ficha, cobro antes de atender';
+const PANEL_VERSION = 'v2026-11-29e · asistente de IA gratis: copiar y pegar en claude.ai';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'
@@ -28836,7 +29690,7 @@ async function logout(){
     recordarUsuario(sesion.usuario);
     if(sesion.loginRequerido && !sesion.autenticado){
       document.getElementById('loginLogo').src = logoDeEstePanel();
-      document.getElementById('loginTitle').textContent = nombreDeEstePanel();
+      prepararPantallaDeEntrada();
       document.getElementById('loginScreen').style.display = 'flex';
     } else if(sesion.usuario && sesion.usuario.debeCambiarClave){
       // Recargó la página con la sesión abierta pero sin haber puesto su
@@ -28853,7 +29707,7 @@ async function logout(){
   DB.authConfig = await getColl('authConfig', DEFAULT_AUTH_CONFIG);
   if(DB.authConfig && DB.authConfig.enabled){
     document.getElementById('loginLogo').src = logoDeEstePanel();
-    document.getElementById('loginTitle').textContent = nombreDeEstePanel();
+    prepararPantallaDeEntrada();
     document.getElementById('loginScreen').style.display = 'flex';
   } else {
     bootApp();

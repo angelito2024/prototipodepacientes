@@ -37,6 +37,11 @@ FileETag None
 <FilesMatch "\.(xls|xlsx|xlsm|sql|md|txt|log|ini|bak)$">
   Require all denied
 </FilesMatch>
+# Qué librerías y en qué versión: es el primer dato que busca quien
+# quiere atacar una versión con un fallo conocido.
+<FilesMatch "^composer\.(json|lock)$">
+  Require all denied
+</FilesMatch>
 
 # Una carpeta sin index deja ver todo lo que hay dentro, que es como se
 # encuentra lo que uno no sabía que existía.

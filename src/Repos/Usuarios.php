@@ -36,11 +36,20 @@ final class Usuarios extends Repositorio
 
     public function leer(): array
     {
+        // En la base personal no hay `personas`: ahí las cuentas no cuelgan
+        // de ninguna ficha, y la columna sale vacía en vez de reventar.
+        $conFichas = Database::hayTabla('personas');
+        $persona = $conFichas
+            ? 'per.uid AS persona_uid, per.nombre_completo AS persona,'
+            : 'NULL AS persona_uid, NULL AS persona,';
+        $joinPersona = $conFichas
+            ? 'LEFT JOIN personas per     ON per.id = u.persona_id'
+            : '';
         $filas = Database::todos(
-            'SELECT u.id, u.usuario, u.nombre_completo, u.email, u.activo,
+            "SELECT u.id, u.usuario, u.nombre_completo, u.email, u.activo,
                     u.ultimo_acceso, u.intentos_fallidos, u.bloqueado_hasta,
                     u.debe_cambiar_clave, u.clave_cambiada_en,
-                    per.uid AS persona_uid, per.nombre_completo AS persona,
+                    {$persona}
                     GROUP_CONCAT(r.clave ORDER BY r.clave) AS roles,
                     (SELECT COUNT(*) FROM usuario_permisos up
                       WHERE up.usuario_id = u.id AND up.concedido = 1) AS n_agregados,
@@ -49,9 +58,9 @@ final class Usuarios extends Repositorio
                FROM usuarios u
           LEFT JOIN usuario_roles ur ON ur.usuario_id = u.id
           LEFT JOIN roles r          ON r.id = ur.rol_id
-          LEFT JOIN personas per     ON per.id = u.persona_id
+          {$joinPersona}
            GROUP BY u.id
-           ORDER BY u.activo DESC, u.usuario'
+           ORDER BY u.activo DESC, u.usuario"
         );
         $yo = Auth::usuarioId();
         return array_map(static function (array $f) use ($yo): array {
