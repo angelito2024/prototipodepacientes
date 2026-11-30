@@ -19036,7 +19036,7 @@ function tituloDoc(texto){
    <tr>
     <td style="width:5pt;border:none;padding:0;background:${acento};font-size:1pt">&nbsp;</td>
     <td style="border:none;padding:4pt 9pt;background:${MARCA_DOC.suave};
-               font-size:10.5pt;font-weight:bold;color:${MARCA_DOC.tinta};
+               font-size:10.5pt;font-weight:bold;color:${MARCA_DOC.tinta};mso-para-margin:0;
                letter-spacing:.3pt">
       ${numero? `<span style="color:${acento}">${esc(numero)}</span>&nbsp;` : ''}${esc(resto)}</td>
    </tr>
@@ -19178,7 +19178,7 @@ function sellosDelCentro(){
    tabla y estilos en línea, que es lo único que Word respeta. */
 function bloqueFirmaConSellos(){
   const s = sellosDelCentro();
-  return `
+  return `${aireWord(16)}
   <table style="width:100%;border:none;border-collapse:collapse;margin-top:26pt;page-break-inside:avoid">
    <tr>
     <td style="border:none;width:42%;text-align:center;vertical-align:middle">
@@ -21309,6 +21309,14 @@ function prepararConstanciaServicios(pr){
   docDatos._cargoFirma = 'Gerente General';
 }
 
+/* Un renglón de aire que solo ve Word. Word no respeta el margen de una
+   tabla, así que entre un título y una lista, o entre una lista y un
+   recuadro, todo quedaba pegado. El navegador lo toma como comentario y
+   sigue usando sus márgenes: la vista previa y el PDF no cambian. */
+function aireWord(pt){
+  return `<!--[if gte mso 9]><p style="margin:0;font-size:${pt}pt;line-height:${pt}pt">&nbsp;</p><![endif]-->`;
+}
+
 function cuerpoConstanciaServicios(){
   const g = docDatos, pr = docDatos._profesionalDoc || {}, ci = DB.centerInfo || {};
   const fem = (g.genero || 'Femenino') === 'Femenino';
@@ -21346,19 +21354,19 @@ function cuerpoConstanciaServicios(){
     ${verbo} en nuestro centro psicológico como <b>${esc(cargo)}</b>${areaTxt}, en modalidad
     ${esc((g.modalidad || 'presencial').toLowerCase())}${periodo}${convenio}.</p>
 
-  ${funciones.length ? `${tituloDoc('FUNCIONES DESEMPEÑADAS')}
+  ${funciones.length ? `${tituloDoc('FUNCIONES DESEMPEÑADAS')}${aireWord(4)}
   <table style="width:100%;border:none;border-collapse:collapse;margin:0 0 8pt">
     ${funciones.map(f => `<tr>
       <td style="border:none;width:14pt;padding:0;vertical-align:top;color:${MARCA_DOC.oro};
                  font-weight:bold;font-size:11pt;line-height:1.3;mso-para-margin:0">&#8226;</td>
       <td style="border:none;padding:0 0 2pt;text-align:justify;line-height:1.3;mso-para-margin:0">${esc(f)}</td></tr>`).join('')}
-  </table>` : ''}
+  </table>${aireWord(8)}` : ''}
 
   ${g.desempeno ? `
   <table style="width:100%;border:none;border-collapse:collapse;margin:12pt 0 4pt;page-break-inside:avoid">
    <tr>
     <td style="width:5pt;border:none;padding:0;background:${MARCA_DOC.oro};font-size:1pt">&nbsp;</td>
-    <td style="border:none;padding:7pt 12pt;background:${MARCA_DOC.suave};text-align:justify">
+    <td style="border:none;padding:7pt 12pt;background:${MARCA_DOC.suave};text-align:justify;line-height:1.4;mso-para-margin:0">
       Durante su permanencia demostró responsabilidad, ética profesional, capacidad de trabajo
       en equipo y compromiso con ${educativa
         ? 'los estudiantes, sus familias y la comunidad educativa'
@@ -21798,7 +21806,9 @@ function descargarDocWord(){
    mso-header:url("#h1") h1; mso-footer:url("#f1") f1; }
  div.Section1 { page:Section1; }
  body { font-family: Georgia,'Times New Roman',serif; font-size:11pt; color:${MARCA_DOC.tinta}; }
- p { margin:0 0 6pt; }
+ /* Word no hereda el interlineado del contenedor: sin esto el texto sale
+    apretado a renglón simple, mientras el PDF lo muestra con aire. */
+ p { margin:0 0 6pt; line-height:145%; }
  table { border-collapse:collapse; }
  /* Word dibuja el encabezado y el pie en cada hoja, pero también los
     muestra como texto donde están escritos. Se los manda fuera de la
@@ -29748,7 +29758,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-11-30o · cabecera del PDF sin contacto';
+const PANEL_VERSION = 'v2026-11-30p · Word con interlineado';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'
