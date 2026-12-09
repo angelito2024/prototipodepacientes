@@ -483,6 +483,18 @@
   .field{margin-bottom:12px;}
   .field .hint{margin-top:4px;font-size:11.5px;}
 
+  /* Quien no ve los pagos registra a la persona y su cita, nada más: el
+     cobro, la tarifa y el paquete son de administración (planes sugeridos). */
+  .sinDinero .soloCobro{ display:none !important; }
+  .formpanel:not(.sinDinero) .soloSinDinero{ display:none !important; }
+  /* El informe se decide después, no al registrar la primera cita. */
+  .sinDinero:not(.editando) .soloAlEditar{ display:none !important; }
+  /* Al registrar a alguien nuevo se piden solo los datos elementales y su
+     cita de evaluación inicial: el resto lo completa la psicóloga en la
+     consulta. Administración puede pedir la ficha completa (para cargar a
+     alguien que ya se atendió y pagó). */
+  .basico .soloFicha{ display:none !important; }
+  .formpanel:not(.basico) .soloBasico{ display:none !important; }
   .formpanel{
     background:var(--surface-alt);
     border:1px solid var(--border);
@@ -868,6 +880,7 @@
   .calCita b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .calCita.ajena{--c:#8a97a0;cursor:default;opacity:.7;background:repeating-linear-gradient(45deg,var(--surface-alt),var(--surface-alt) 6px,var(--surface) 6px,var(--surface) 12px);}
   .calCita.apagada{opacity:.55;text-decoration:line-through;}
+  .calCita.externa{--c:#B490C0;background:repeating-linear-gradient(135deg,color-mix(in srgb,#B490C0 20%,var(--surface)),color-mix(in srgb,#B490C0 20%,var(--surface)) 7px,var(--surface) 7px,var(--surface) 13px);}
   .calAhora{position:absolute;left:0;right:0;height:0;border-top:2px solid var(--alert);z-index:5;pointer-events:none;}
   .calAhora::before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--alert);}
   .calMes{display:grid;grid-template-columns:repeat(7,1fr);}
@@ -938,7 +951,7 @@
       <img src="" id="headerLogo" class="logo" alt="">
       <div class="brand">
         <h1 id="headerTitle">Centro Psicológico</h1>
-        <div class="sub">Pacientes, citas, pagos y finanzas</div>
+        <div class="sub" id="headerSub">Pacientes, citas, pagos y finanzas</div>
       </div>
       <div class="topbar-right">
         <span id="saveStatus" class="savestatus" role="status" aria-live="polite"></span>
@@ -1578,6 +1591,7 @@ function horaCorta(d){
 /* El conteo de lo que falta se vuelve a pedir al actualizar: si no,
    el aviso seguiría mostrando el número de cuando se abrió el panel. */
 async function refrescarTodo(btn){
+  if(modoVistaPrevia) salirDeVistaPrevia();
   pendientesDeHistoria = null;
   const b = btn || document.getElementById('refreshBtn');
   const txt = document.getElementById('refreshBtnText');
@@ -1770,6 +1784,11 @@ function scheduleRetry(key, attempt){
   }, delay);
 }
 async function setColl(key, value){
+  // Viendo el panel como una profesional no se guarda nada (ver verComoProfesional).
+  if(modoVistaPrevia){
+    showToast('Vista previa: no se guardó nada. Sal de la vista previa para trabajar.', false);
+    return false;
+  }
   if(STORAGE_MODE==='api'){
     const el = document.getElementById('saveStatus');
     try{
@@ -2203,6 +2222,7 @@ function abrirCorreoCon(idCaja, correo, asunto){
    atender. Solo aparece cuando hay algo que atender. */
 function avisoDeCopias(){
   if(STORAGE_MODE !== 'api') return '';
+  if(!esAdministrador()) return '';   // las copias de la base son cosa de administración
   const e = estadoDeCopias;
   if(!e) return '';
 
@@ -2261,6 +2281,11 @@ function renderBackupIndicator(){
   const btn = document.getElementById('backupBtn');
   const txt = document.getElementById('backupBtnText');
   if(!btn || !txt) return;
+  // Las copias de la base son de administración. A una profesional el
+  // servidor no le deja leer su estado, y la pantalla lo pintaba en rojo
+  // como «Sin copias de la base»: una alarma falsa sobre algo que no le toca.
+  btn.style.display = esAdministrador() ? '' : 'none';
+  if(!esAdministrador()) return;
   // Con base de datos, el respaldo que vale es el de la tarea de la
   // noche, no el JSON que alguien recuerde descargar.
   if(STORAGE_MODE === 'api'){ pintarEstadoDeCopias(btn, txt); renderBackupBanner(); return; }
@@ -2442,7 +2467,9 @@ let DB = {
   //   materialEntregas lo que se le dejó a cada familia y si lo abrió
   materiales:[], materialEntregas:[],
   //   practicanteInvitaciones  los enlaces para que un practicante llene su ficha
-  practicanteInvitaciones:[]
+  practicanteInvitaciones:[],
+  //   atencionesExternas  lo que una profesional atiende en otro consultorio (db/44)
+  atencionesExternas:[]
 };
 let currentTab = 'resumen';
 let currentHistoryPatientId = null;
@@ -2693,6 +2720,11 @@ async function loadAll(){
   DB.materialEntregas   = await getColl('materialEntregas', []);
   // Los enlaces con que un practicante llena su propia ficha.
   DB.practicanteInvitaciones = await getColl('practicanteInvitaciones', []);
+  // Lo que la profesional atiende en otro consultorio: ocupa su hora
+  // aunque no sea un paciente del centro (db/44).
+  DB.atencionesExternas = puedo('citas.ver') ? await getColl('atencionesExternas', []) : [];
+  // Los planes que sugirieron las profesionales y esperan activación (db/46).
+  await cargarPlanes();
   // Quién del equipo tiene acceso al sistema. Hace falta desde el arranque
   // para poder decirlo en la fila de cada persona, y no solo en Datos del
   // centro. Quien no administra cuentas recibe una lista vacía y los
@@ -2929,6 +2961,8 @@ const ICONS = {
   calendario:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.2v3.6M16 3.2v3.6M3.5 10h17"/>',
   mensajes:'<path d="M4 5.5h16v10H9l-5 4z"/><path d="M8.5 10.5h7"/>',
   miFicha:'<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  otroConsultorio:'<path d="M4 20.5V8.2L12 4l8 4.2v12.3"/><path d="M9.5 20.5v-5h5v5M3 20.5h18M12 8.3v3.4M10.3 10h3.4"/>',
+  planes:'<rect x="5" y="4.5" width="14" height="16" rx="2"/><path d="M9 3.5h6v3H9zM8.8 13l2.2 2.2 4.2-4.2"/>',
   pacientes:'<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/>',
   citas:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.2v3.6M16 3.2v3.6M3.5 10h17M9.2 14.8l2.2 2.2 3.9-3.9"/>',
   informes:'<path d="M14 3.5H7.5A1.5 1.5 0 0 0 6 5v14a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19V7.5z"/><path d="M14 3.5v4h4M9 13h6M9 16.5h4"/>',
@@ -2941,6 +2975,7 @@ const ICONS = {
   tarifas:'<path d="M3.8 11.9V5.4a1.6 1.6 0 0 1 1.6-1.6h6.5c.4 0 .8.2 1.1.5l7 7a1.6 1.6 0 0 1 0 2.3l-6.4 6.4a1.6 1.6 0 0 1-2.3 0l-7-7a1.6 1.6 0 0 1-.5-1.1z"/><circle cx="8.2" cy="8.2" r="1.3"/>',
   pagos:'<rect x="2.6" y="5.4" width="18.8" height="13.2" rx="2"/><path d="M2.6 10h18.8M6.2 14.6h3.4"/>',
   finanzas:'<path d="M5 20.2V11M12 20.2V4M19 20.2v-6.4"/>',
+  estadisticas:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   graficos:'<path d="M3.6 16.6 9 11.2l3.5 3.5 8-8"/><path d="M15.6 6.7h4.9v4.9"/>',
   ideas:'<path d="M9.4 18h5.2M10.4 21h3.2"/><path d="M12 3.2a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 1.9V16h5.2v-.1c0-.7.4-1.4 1-1.9A6 6 0 0 0 12 3.2z"/>',
   reportes:'<path d="M14.2 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V7.8z"/><path d="M14.2 3.5v4.3h4.3"/><path d="M9 16.6v-3.1M12 16.6v-5.2M15 16.6v-2"/>',
@@ -3049,8 +3084,11 @@ const PERMISO_DE_PESTANA = {
   graficos:      'finanzas.reportes',
   ideas:         'finanzas.reportes',
   reportes:      'reportes.ver',
+  estadisticas:  'reportes.ver',
   mensajes:      'pacientes.ver',         // a sus pacientes; al equipo, solo quien ve todo
   miFicha:       null,                    // la decide soyProfesionalConCuenta()
+  otroConsultorio: 'citas.editar',        // y además tener ficha de profesional
+  planes:        'pacientes.ver',         // activar pide además planes.activar
   personal:      null,                   // es del panel personal, va aparte
 };
 
@@ -3074,8 +3112,16 @@ function esAdministrador(){
 
 /* Las pestañas que este usuario sí puede usar. */
 function tabsPermitidas(lista){
+  // Mensajes del día es una tarea del centro, no de la consulta: la
+  // profesional ve solo lo que le toca a su trabajo.
+  const soloLoSuyo = soyProfesionalDeAtencion();
   return lista.filter(t => t.id === 'miFicha'
     ? soyProfesionalConCuenta()
+    : t.id === 'otroConsultorio' ? puedoUsarOtroConsultorio()
+    : t.id === 'planes' ? puedoUsarPlanes()
+    // Las estadísticas son del centro entero: solo quien lo ve entero.
+    : t.id === 'estadisticas' ? puedoVerEstadisticas()
+    : (soloLoSuyo && t.id === 'mensajes') ? false
     : puedo(PERMISO_DE_PESTANA[t.id]));
 }
 
@@ -3265,7 +3311,10 @@ function enviadosDe(iso){
 function marcarMensajeEnviado(iso, id){
   const s = enviadosDe(iso); s.add(id);
   try{ localStorage.setItem('mensajesDelDia_' + iso, JSON.stringify([...s])); }catch(e){}
-  renderPanel();
+  // Un instante después: el clic es sobre el enlace de WhatsApp, y si la
+  // pantalla se redibuja en el mismo momento el enlace desaparece antes
+  // de abrirse.
+  setTimeout(renderPanel, 50);
 }
 
 /* A quién: los pacientes activos que vinieron en los últimos 60 días o
@@ -3286,40 +3335,116 @@ function filaDeMensaje(id, nombre, rol, telefono, texto, iso, enviados){
     <td><details><summary class="hint">${esc(texto.split('\n')[3] || 'Ver mensaje')}</summary>
       <p style="white-space:pre-wrap;font-size:13px;margin:6px 0">${esc(texto)}</p></details></td>
     <td style="white-space:nowrap">${wa
-      ? `<a class="btn small ${hecho ? 'secondary' : ''}" href="${wa}" target="_blank" rel="noopener"
+      ? `<a class="btn small ${hecho ? 'secondary' : ''}" href="${wa}" target="magusaWhatsApp" rel="noopener"
            onclick="marcarMensajeEnviado('${iso}','${id}')">${hecho ? '✓ Enviado' : '📲 WhatsApp'}</a>`
       : '<span class="hint">sin celular</span>'}
       <button class="btn small secondary" onclick="copyToClipboard(${JSON.stringify(texto).replace(/"/g,'&quot;')}, this)">Copiar</button></td>
   </tr>`;
 }
 
+/* Todos los mensajes del día, cada uno ya personalizado: pacientes (o su
+   apoderado) y, para quien ve todo el centro, el equipo. Lo usan la lista
+   y el envío rápido, para que los dos hablen de lo mismo. */
+function mensajesDelDia(iso){
+  const pacientes = pacientesParaMensaje(iso).map(p => {
+    const destino = reminderRecipients(p).find(r => r.notify && r.phone);
+    const telefono = destino ? destino.phone : '';
+    const texto = mensajeDelDiaPaciente(p, iso);
+    return {id: 'p:' + p.id, grupo: 'pacientes', nombre: p.name,
+            rol: p.isMinor ? `a ${destino ? destino.name : 'su apoderado'}` : 'paciente',
+            telefono, texto, wa: waLink(telefono, texto)};
+  });
+  const equipo = puedo('ver.todo')
+    ? (DB.professionals||[]).filter(p => p.active !== false).map(pr => {
+        const texto = mensajeDelDiaProfesional(pr, iso);
+        return {id: 'e:' + pr.id, grupo: 'equipo', nombre: pr.name || professionalDisplayName(pr),
+                rol: 'profesional', telefono: pr.phone || '', texto, wa: waLink(pr.phone || '', texto)};
+      })
+    : [];
+  return {pacientes, equipo, todos: [...pacientes, ...equipo]};
+}
+
+/* ---- Envío rápido -----------------------------------------------------
+   WhatsApp no deja mandar mensajes solos sin su servicio pago para
+   empresas, y las extensiones que lo hacen «a escondidas» terminan con el
+   número del centro bloqueado. Lo que sí se puede es no perder tiempo
+   entre uno y otro: el envío rápido pone delante a la siguiente persona
+   con su mensaje ya escrito, abre WhatsApp siempre en la MISMA pestaña
+   (no veinte pestañas) y al volver ya está lista la que sigue. Son dos
+   toques por persona: «Abrir WhatsApp» acá y «Enviar» allá. */
+let envioRapido = null;   // {saltados: Set}
+
+function iniciarEnvioRapido(){
+  envioRapido = {saltados: new Set()};
+  renderPanel();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+function saltarEnvioRapido(id){
+  if(envioRapido) envioRapido.saltados.add(id);
+  renderPanel();
+}
+function terminarEnvioRapido(){ envioRapido = null; renderPanel(); }
+
+function tarjetaDeEnvioRapido(iso, lista, enviados){
+  const pendientes = lista.filter(m => m.wa && !enviados.has(m.id) && !envioRapido.saltados.has(m.id));
+  const conCelular = lista.filter(m => m.wa).length;
+  const hechos = lista.filter(m => m.wa && enviados.has(m.id)).length;
+  const caja = 'border:2px solid var(--primary);margin-bottom:14px';
+  if(!pendientes.length){
+    return `<div class="card" style="${caja}">
+      <h3 style="margin-top:0">✅ Envío rápido terminado</h3>
+      <p>Se enviaron ${hechos} de ${conCelular}${envioRapido.saltados.size
+        ? ` · saltaste ${envioRapido.saltados.size} (siguen en la lista de abajo)` : ''}.</p>
+      <button class="btn" onclick="terminarEnvioRapido()">Cerrar</button></div>`;
+  }
+  const m = pendientes[0];
+  const pct = conCelular ? Math.round(hechos * 100 / conCelular) : 0;
+  return `<div class="card" style="${caja}">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+      <h3 style="margin:0">🚀 Envío rápido · ${hechos + 1} de ${conCelular}</h3>
+      <span class="hint">Quedan ${pendientes.length}</span></div>
+    <div style="height:6px;background:var(--line,#e5e7eb);border-radius:4px;margin:8px 0 12px">
+      <div style="height:6px;width:${pct}%;background:var(--primary);border-radius:4px"></div></div>
+    <p style="margin:0 0 4px"><b>${esc(m.nombre)}</b> <span class="hint">· ${esc(m.rol)} · ${esc(m.telefono)}</span></p>
+    <p style="white-space:pre-wrap;font-size:13px;margin:6px 0 12px;padding:10px;border-radius:8px;
+              background:var(--bg-soft,#f6f7f9)">${esc(m.texto)}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn" href="${m.wa}" target="magusaWhatsApp" rel="noopener"
+         onclick="marcarMensajeEnviado('${iso}','${m.id}')">📲 Abrir WhatsApp y pasar al siguiente</a>
+      <button class="btn secondary" onclick="saltarEnvioRapido('${m.id}')">Saltar</button>
+      <button class="btn secondary" onclick="terminarEnvioRapido()">Terminar</button>
+    </div>
+    <p class="hint" style="margin:10px 0 0">En WhatsApp el mensaje ya está escrito: solo
+      toca <b>Enviar</b> y vuelve a esta pestaña. WhatsApp se abre siempre en la misma
+      pestaña, así no se te llena el navegador.</p></div>`;
+}
+
 function viewMensajesDelDia(){
   const iso = fechaDeMensajes || fechaLocalISO();
   const enviados = enviadosDe(iso);
-  const pacientes = pacientesParaMensaje(iso);
-  const filasP = pacientes.map(p => {
-    const destino = reminderRecipients(p).find(r => r.notify && r.phone);
-    return filaDeMensaje('p:' + p.id, p.name,
-      p.isMinor ? `a ${destino ? destino.name : 'su apoderado'}` : 'paciente',
-      destino ? destino.phone : '', mensajeDelDiaPaciente(p, iso), iso, enviados);
-  }).join('');
+  const {pacientes, equipo, todos} = mensajesDelDia(iso);
+  const fila = m => filaDeMensaje(m.id, m.nombre, m.rol, m.telefono, m.texto, iso, enviados);
+  const filasP = pacientes.map(fila).join('');
+  const filasE = equipo.map(fila).join('');
   const verEquipo = puedo('ver.todo');
-  const equipo = verEquipo ? (DB.professionals||[]).filter(p => p.active !== false) : [];
-  const filasE = equipo.map(pr => filaDeMensaje('e:' + pr.id, pr.name || professionalDisplayName(pr),
-    'profesional', pr.phone || '', mensajeDelDiaProfesional(pr, iso), iso, enviados)).join('');
-  const total = pacientes.length + equipo.length;
-  const hechos = [...enviados].length;
+  const total = todos.length;
+  const hechos = todos.filter(m => enviados.has(m.id)).length;
+  const porEnviar = todos.filter(m => m.wa && !enviados.has(m.id)).length;
 
   return `<div class="sectiontitle"><h2>Mensajes del día</h2>
       <input type="date" value="${iso}" style="width:auto"
-        onchange="fechaDeMensajes=this.value; renderPanel()"></div>
+        onchange="fechaDeMensajes=this.value; envioRapido=null; renderPanel()"></div>
     <p class="hint" style="margin-top:-6px">Un mensaje de ánimo distinto cada día para cada
-      persona, con la fecha. Revísalo antes de enviarlo. El envío es <b>uno por uno</b>:
-      WhatsApp no deja mandarlos solos sin su servicio pago para empresas.</p>
+      persona, con la fecha. Cada uno va personalizado con su nombre. Puedes mandarlos de a
+      uno con su botón, o todos seguidos con el <b>envío rápido</b>.</p>
+    ${envioRapido ? tarjetaDeEnvioRapido(iso, todos, enviados) : ''}
     <div class="kpi-grid">
       <div class="kpi ${hechos >= total && total ? 'ok' : 'warn'}"><div class="num">${hechos} / ${total}</div>
         <div class="label">Enviados hoy en esta computadora</div></div>
     </div>
+    ${!envioRapido && porEnviar ? `<div style="margin:10px 0 14px">
+      <button class="btn" onclick="iniciarEnvioRapido()">🚀 Envío rápido a todos (${porEnviar} por enviar)</button>
+      <span class="hint" style="margin-left:8px">Va de uno en uno sin que tengas que buscar a nadie.</span></div>` : ''}
     <div class="card"><h3 style="margin-top:0">Pacientes (${pacientes.length})</h3>
       <p class="hint" style="margin-top:-4px">Los que vinieron en los últimos 60 días o tienen
         cita por delante. A un menor se le escribe a su apoderado.</p>
@@ -3329,12 +3454,515 @@ function viewMensajesDelDia(){
       ${filasE ? `<div class="tablewrap"><table><tr><th>Para</th><th>Mensaje</th><th></th></tr>${filasE}</table></div>`
                : '<div class="empty">No hay profesionales activos.</div>'}</div>` : ''}`;
 }
-
 /* «Mi ficha» es de quien entra con su cuenta y es profesional del centro:
    ahí cambia sus datos y su horario cuando quiera, sin pedir un enlace. */
 function soyProfesionalConCuenta(){
   if(STORAGE_MODE !== 'api' || !usuarioDelPanel) return false;
   return (usuarioDelPanel.roles || []).includes('profesional');
+}
+
+/* ===================== OTRO CONSULTORIO =============================
+
+   Carmen atiende también en el Consultorio Psicológico Integral Creciendo
+   Juntos. Sus horas allá no existían para este sistema, así que nada
+   impedía darle aquí un paciente a la misma hora en que está atendiendo
+   allá: el cruce se descubría el día de la cita.
+
+   Lo que se anota es lo mínimo —documento, nombre, fecha, hora y, si le
+   pagaron, cuánto y a qué cuenta fue—. No son pacientes del centro: no
+   entran en Pacientes, ni en Alertas, ni en los mensajes, y lo que le
+   pagan allá es plata suya, no del centro, así que tampoco toca Pagos ni
+   Finanzas. Solo ella ve sus filas enteras; administración ve la hora
+   ocupada y el nombre del consultorio, sin el paciente ni el monto. */
+
+const CONSULTORIO_EXTERNO_POR_DEFECTO = 'Consultorio Psicológico Integral Creciendo Juntos';
+let externaEnEdicion = null;      // uid de la atención que se está editando
+let filtroExternas = 'proximas';  // 'proximas' | 'pasadas' | 'todas'
+/* Corregir el consultorio. Se anotó en el lado equivocado: la de afuera
+   que se está pasando a MAGUSA, o la cita de MAGUSA que se está pasando
+   afuera. Mientras dura el paso, esa fila no cuenta como cruce —si no,
+   la atención chocaría consigo misma en su nuevo lugar— y se quita
+   recién cuando la nueva quedó guardada. */
+let externaPorMover = null;       // uid en atencionesExternas
+let citaPorMover = null;          // id en appointments
+let dniYaConsultado = '';         // para no gastar dos consultas en el mismo DNI
+
+/* A quién se puede elegir como profesional al agendar o al asignar un
+   paciente. La profesional que ve solo lo suyo se agenda a sí misma: los
+   nombres de sus colegas en la lista solo invitan a darle un paciente a
+   otra, cosa que además el servidor no le deja guardar. */
+function profesionalesQuePuedoElegir(){
+  const yo = soyProfesionalDeAtencion() ? miFichaDeProfesional() : null;
+  return yo ? [yo] : (DB.professionals || []);
+}
+
+function ultimoConsultorioExterno(){
+  try{ return localStorage.getItem('centroPsicologico_ultimoConsultorio') || CONSULTORIO_EXTERNO_POR_DEFECTO; }
+  catch(e){ return CONSULTORIO_EXTERNO_POR_DEFECTO; }
+}
+
+/* Desde el formulario de cita: lo que ya escribió (fecha y hora) viaja
+   al de otro consultorio, para no escribirlo dos veces. Si estaba
+   editando una cita ya guardada, es que se anotó en MAGUSA por error:
+   viaja también el paciente, y la cita se quita al guardar allá. */
+function pasarAOtroConsultorio(){
+  const f = (document.getElementById('af_date') || {}).value || '';
+  const h = (document.getElementById('af_time') || {}).value || '';
+  const citaId = (currentTab === 'citas' && typeof editingApptId !== 'undefined') ? editingApptId : null;
+  const cita = citaId ? DB.appointments.find(a => a.id === citaId) : null;
+  if(cita && cita.status === 'Completada'){
+    alert('Esa atención ya figura como completada en MAGUSA: no se puede pasar a otro consultorio.\n\n'
+        + 'Si de verdad fue afuera, pide a administración que la corrija.');
+    return;
+  }
+  const pac = cita ? DB.patients.find(p => p.id === cita.patientId) : null;
+  citaPorMover = cita ? cita.id : null;
+  externaEnEdicion = null; externaPorMover = null;
+  currentTab = 'otroConsultorio'; renderTabs(); renderPanel();
+  const poner = (id, val) => { const el = document.getElementById(id); if(el && val) el.value = val; };
+  poner('ex_fecha', f); poner('ex_hora', h);
+  const mod = (document.getElementById('af_modality') || {}).value;
+  if(['Presencial', 'Virtual', 'Domicilio'].includes(mod)) poner('ex_modalidad', mod);
+  if(pac){ poner('ex_dni', pac.dni || ''); poner('ex_nombre', pac.name || ''); }
+  pintarOcupadoExterna(); pintarLugarExterna();
+  const d = document.getElementById(pac ? 'ex_monto' : 'ex_dni'); if(d) d.focus();
+}
+
+/* Al revés: estaba en «otro consultorio» y era de MAGUSA. Se abre la
+   cita nueva con la fecha, la hora y el DNI ya puestos, y si venía de
+   una anotación guardada, esa se quita cuando la cita quede guardada. */
+function volverAMagusa(){
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const ed = externaEnEdicion ? misExternas().find(x => x.id === externaEnEdicion) : null;
+  const fecha = ed ? ed.date : val('ex_fecha'), hora = ed ? ed.time : val('ex_hora');
+  const dni = ed ? (ed.documento || '') : val('ex_dni').replace(/\D/g, '');
+  const nombre = ed ? ed.nombre : val('ex_nombre');
+  const modalidad = ed ? ed.modality : val('ex_modalidad');
+  externaPorMover = ed ? ed.id : null;
+  externaEnEdicion = null; citaPorMover = null;
+  irANuevaCita();
+  setTimeout(() => {
+    const poner = (id, v) => { const el = document.getElementById(id); if(el && v) el.value = v; };
+    poner('af_date', fecha); poner('af_time', hora);
+    const am = document.getElementById('af_modality');
+    if(am && modalidad && [...am.options].some(o => o.value === modalidad)){
+      am.value = modalidad; am.dispatchEvent(new Event('change'));
+    }
+    const pr = document.getElementById('af_prof'), yo = miFichaDeProfesional();
+    if(pr && yo) pr.value = yo.id;
+    const buscar = dni || nombre;
+    const caja = document.getElementById('af_patientFilter');
+    if(caja && buscar){ caja.value = buscar; buscarPacienteParaCita(buscar); }
+    const ban = document.getElementById('af_editBanner');
+    if(ban && externaPorMover){
+      ban.innerHTML = `<div class="chip warn" style="display:block;white-space:normal;padding:8px 10px;margin-bottom:10px">
+        Estás pasando a MAGUSA la atención de <b>${esc(nombre)}</b> que estaba en otro consultorio.
+        Al guardar esta cita, la anotación de afuera se quita. Si no aparece en la búsqueda, primero
+        regístralo en Pacientes. <button class="btn small secondary" onclick="externaPorMover=null; this.parentNode.remove();">No, dejarla afuera</button></div>`;
+    }
+    if(typeof checkProfAvailabilityHint === 'function') checkProfAvailabilityHint();
+  }, 160);
+}
+
+/* La anotación de afuera que ya pasó a MAGUSA: es suya, se borra directo. */
+async function quitarExternaMovida(){
+  const id = externaPorMover; externaPorMover = null;
+  const quedan = misExternas().filter(y => y.id !== id);
+  DB.atencionesExternas = (DB.atencionesExternas || []).filter(y => y.id !== id);
+  const ok = await setColl('atencionesExternas', quedan.length ? quedan : [{id, _baja: true}]);
+  if(ok) showToast('Cita guardada en MAGUSA y quitada de otro consultorio.');
+}
+
+/* La cita de MAGUSA que se anotó por error. Una cita del centro no la
+   borra la profesional: queda como pedido de baja para administración,
+   con el motivo ya escrito, igual que cualquier otra baja. Pedirla la
+   saca de la agenda al instante, así que la hora queda libre. */
+async function quitarCitaMovida(id, consultorio){
+  const c = DB.appointments.find(a => a.id === id);
+  if(!c){ citaPorMover = null; return true; }
+  const p = DB.patients.find(x => x.id === c.patientId);
+  const rotulo = `Atención de ${p ? p.name : 'un paciente'} el ${fmtFechaCorta(c.date)} a las ${c.time || ''}`;
+  if(puedoEjecutarBajas()){
+    DB.appointments = DB.appointments.filter(a => a.id !== id);
+    const ok = await setColl('appointments', DB.appointments);
+    if(ok) citaPorMover = null;
+    return ok;
+  }
+  try{
+    const r = await fetch(`${API_URL}?accion=solicitar_baja`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({coleccion:'appointments', uid:id, rotulo,
+        motivo: `Se anotó en MAGUSA por error: la atención es en ${consultorio}. Se pasó a «Otro consultorio».`})});
+    const j = await r.json();
+    if(!j.ok){ alert(j.error || 'No se pudo quitar la cita de MAGUSA. No se guardó nada.'); return false; }
+  }catch(e){ alert('No se pudo conectar con el servidor. No se guardó nada.'); return false; }
+  DB.appointments = DB.appointments.filter(a => a.id !== id);
+  citaPorMover = null;
+  return true;
+}
+
+function puedoUsarOtroConsultorio(){
+  return STORAGE_MODE === 'api' && !SOLO_PERSONAL
+      && !!miFichaDeProfesional() && puedo('citas.editar');
+}
+function misExternas(){
+  const yo = miFichaDeProfesional();
+  return (DB.atencionesExternas || []).filter(x => !x.ajena && yo && x.professionalId === yo.id);
+}
+/* Las de afuera de un profesional que de verdad ocupan la hora. */
+function externasQueOcupan(profId, fecha){
+  return (DB.atencionesExternas || []).filter(x =>
+    x.professionalId === profId && x.date === fecha && x.status !== 'Cancelada'
+    && x.id !== externaPorMover);
+}
+function durExterna(x){ return Math.max(10, Number(x.duracion) || 60); }
+function rangoHoras(hora, dur){ return `${hora}–${horaDeMinutos(minutosDeHora(hora) + dur)}`; }
+
+/* Lo que esa profesional ya tiene ese día, aquí y afuera, para que vea
+   el hueco antes de escribir la hora y no después del rechazo. */
+function ocupadoDelDia(fecha, sinUid){
+  const yo = miFichaDeProfesional(); if(!yo || !fecha) return [];
+  const dur = duracionSesionMin();
+  const aqui = (DB.appointments || []).filter(a => a.professionalId === yo.id && a.date === fecha
+      && a.status !== 'Cancelada' && a.status !== 'Reprogramada' && a.id !== citaPorMover)
+    .map(a => ({hora: a.time, dur, donde: 'MAGUSA'}));
+  const afuera = externasQueOcupan(yo.id, fecha).filter(x => x.id !== sinUid)
+    .map(x => ({hora: x.time, dur: durExterna(x), donde: x.consultorio}));
+  return [...aqui, ...afuera].filter(o => o.hora)
+    .sort((a, b) => String(a.hora).localeCompare(String(b.hora)));
+}
+
+/* ¿Choca con algo? Devuelve el texto del choque o ''. El servidor lo
+   vuelve a comprobar: esto es para avisar antes, no el candado. */
+function cruceDeExterna(fecha, hora, dur, sinUid){
+  const ini = minutosDeHora(hora), fin = ini + dur;
+  const choque = ocupadoDelDia(fecha, sinUid).find(o => {
+    const oi = minutosDeHora(o.hora); return oi < fin && oi + o.dur > ini;
+  });
+  return choque ? `Ese día a las ${choque.hora} ya tienes una atención en ${choque.donde} `
+    + `(${rangoHoras(choque.hora, choque.dur)}).` : '';
+}
+
+/* Lo que tiene que atender afuera en los próximos días. Va en Alertas
+   porque es justo lo que no se puede olvidar: aquí nadie más la va a
+   avisar, y el otro consultorio no sabe de su agenda de MAGUSA. */
+const DIAS_AVISO_EXTERNAS = 2;   // hoy, mañana y pasado
+function externasPorAtender(){
+  if(typeof puedoUsarOtroConsultorio !== 'function' || !puedoUsarOtroConsultorio()) return [];
+  const hoy = todayISO();
+  const hasta = fechaLocalISO(new Date(new Date().setDate(new Date().getDate() + DIAS_AVISO_EXTERNAS)));
+  const ahora = new Date(), minAhora = ahora.getHours() * 60 + ahora.getMinutes();
+  return misExternas().filter(x => x.status === 'Programada' && x.date >= hoy && x.date <= hasta
+      // la de hoy que ya terminó no se avisa
+      && !(x.date === hoy && minutosDeHora(x.time) + durExterna(x) < minAhora))
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+}
+function bloqueDeOtroConsultorio(){
+  const lista = externasPorAtender();
+  if(!lista.length) return '';
+  const hoy = todayISO();
+  const cuando = d => d === hoy ? '<b>Hoy</b>' : diasHasta(d) === 1 ? '<b>Mañana</b>' : esc(diaCortoLegible(d));
+  const filas = lista.map(x => {
+    const lugar = x.modality === 'Virtual' && /^https?:\/\//i.test(x.lugar || '')
+      ? `<a href="${esc(x.lugar)}" target="_blank" rel="noopener">abrir enlace</a>`
+      : esc(x.lugar || '');
+    return `<tr>
+      <td style="white-space:nowrap">${cuando(x.date)}<br><span class="sub">${esc(rangoHoras(x.time, durExterna(x)))}</span></td>
+      <td>${esc(nombreCortoDeConsultorio(x.consultorio))}<br><span class="sub">${esc(etiquetaModalidad(x.modality))}${lugar ? ' · ' + lugar : ''}</span></td>
+      <td><span class="nom" title="${esc(x.nombre)}">${esc(x.nombre)}</span></td>
+      <td><button class="btn small secondary" onclick="currentTab='otroConsultorio'; renderTabs(); editarExterna('${x.id}')">Ver</button></td>
+    </tr>`;
+  }).join('');
+  return `
+    <h3 style="margin-top:4px">🏥 Tienes que atender en otro consultorio
+      <span class="hint" style="font-weight:400">— hoy y los próximos ${DIAS_AVISO_EXTERNAS} días</span></h3>
+    <div class="tablewrap" style="margin-bottom:18px"><table>
+      <tr><th>Cuándo</th><th>Dónde</th><th>Paciente</th><th></th></tr>${filas}
+    </table></div>`;
+}
+
+/* Virtual pide el enlace; a domicilio, la dirección; presencial no pide
+   nada, porque el lugar ya es el consultorio. */
+function pintarLugarExterna(){
+  const m = (document.getElementById('ex_modalidad') || {}).value || 'Presencial';
+  const wrap = document.getElementById('ex_lugarWrap'), lab = document.getElementById('ex_lugarLabel');
+  const inp = document.getElementById('ex_lugar');
+  if(!wrap) return;
+  wrap.style.display = m === 'Presencial' ? 'none' : '';
+  if(lab) lab.textContent = m === 'Virtual' ? 'Enlace de la sesión (opcional)' : 'Dirección del domicilio (opcional)';
+  if(inp) inp.placeholder = m === 'Virtual' ? 'https://meet.google.com/…' : 'Calle, número, distrito y referencia';
+}
+function etiquetaModalidad(m){ return m === 'Domicilio' ? 'A domicilio' : (m || 'Presencial'); }
+
+function pintarOcupadoExterna(){
+  const caja = document.getElementById('ex_ocupado'); if(!caja) return;
+  const fecha = (document.getElementById('ex_fecha') || {}).value;
+  const hora  = (document.getElementById('ex_hora') || {}).value;
+  const dur   = Number((document.getElementById('ex_dur') || {}).value) || 60;
+  if(!fecha){ caja.innerHTML = ''; return; }
+  const lista = ocupadoDelDia(fecha, externaEnEdicion);
+  const cruce = hora ? cruceDeExterna(fecha, hora, dur, externaEnEdicion) : '';
+  caja.innerHTML = (cruce ? `<div class="chip alert" style="display:inline-block;margin-bottom:6px">⚠ ${esc(cruce)}</div><br>` : '')
+    + (lista.length
+      ? `<span class="hint">Ese día ya tienes: ${lista.map(o =>
+          `<b>${esc(rangoHoras(o.hora, o.dur))}</b> ${o.donde === 'MAGUSA' ? 'en MAGUSA' : 'en ' + esc(nombreCortoDeConsultorio(o.donde))}`).join(' · ')}</span>`
+      : '<span class="hint">Ese día no tienes nada más agendado.</span>');
+}
+
+function nombreCortoDeConsultorio(n){
+  return String(n || '').replace(/^Consultorio Psicol[oó]gico( Integral)?\s*/i, '') || n;
+}
+
+/* Al escribir un DNI que ya atendió antes, se completa el nombre: es la
+   misma persona y no hay por qué volver a escribirlo. Solo busca entre
+   sus propias atenciones; no llama a ningún servicio de afuera. */
+/* Se dispara solo al completar los 8 dígitos, y también con el botón 🔍.
+   Mismo orden que en todo el sistema: primero lo que ya tenemos —sus
+   atenciones de afuera y después la base del centro— y recién al final
+   apiperu.dev, porque esas consultas son contadas y las paga el centro.
+   Un mismo DNI no se consulta dos veces seguidas. */
+async function completarNombreExterna(conBoton){
+  const campo = document.getElementById('ex_dni');
+  const nom = document.getElementById('ex_nombre');
+  const aviso = document.getElementById('ex_dniAviso');
+  if(!campo || !nom) return;
+  const dni = campo.value.replace(/\D/g, '');
+  const decir = (t, mal) => { if(aviso){ aviso.textContent = t; aviso.style.color = mal ? 'var(--alert)' : ''; } };
+  if(dni.length !== 8){
+    if(conBoton) decir('Escribe los 8 dígitos del DNI.', true); else decir('');
+    return;
+  }
+  if(nom.value.trim() && !conBoton) return;   // ya escrito: no se pisa
+
+  const antes = misExternas().find(x => x.documento === dni);
+  if(antes){ nom.value = antes.nombre; decir('Ya lo habías atendido antes: datos de tus atenciones.'); return; }
+  const local = buscarDniEnBaseLocal(dni);
+  if(local){ nom.value = local.name; decir(`Encontrado en el registro del centro (${local.origen}).`); return; }
+
+  if(STORAGE_MODE !== 'api'){ decir('No está registrado: escribe el nombre a mano.'); return; }
+  if(dni === dniYaConsultado && !conBoton) return;
+  dniYaConsultado = dni;
+  decir('Buscando el DNI…');
+  try{
+    const r = await fetch('api/dni.php', {method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({dni})});
+    const d = await r.json();
+    // Si mientras tanto se cambió el número, esta respuesta ya no sirve.
+    if(campo.value.replace(/\D/g, '') !== dni) return;
+    if(r.ok && d.ok && d.nombre){ nom.value = d.nombre; decir('Nombre encontrado por el DNI.'); }
+    else decir(d.error || 'No se encontró ese DNI: escribe el nombre a mano.', true);
+  }catch(e){ decir('No se pudo consultar el DNI: escribe el nombre a mano.', true); }
+}
+
+function viewOtroConsultorio(){
+  const mias = misExternas();
+  const hoy = todayISO();
+  const ed = externaEnEdicion ? mias.find(x => x.id === externaEnEdicion) : null;
+  const consultorios = [...new Set([CONSULTORIO_EXTERNO_POR_DEFECTO, ...mias.map(x => x.consultorio)])];
+  let ultimo = CONSULTORIO_EXTERNO_POR_DEFECTO;
+  try{ ultimo = localStorage.getItem('centroPsicologico_ultimoConsultorio') || ultimo; }catch(e){}
+
+  const visibles = mias.filter(x => filtroExternas === 'todas' ? true
+      : filtroExternas === 'proximas' ? x.date >= hoy : x.date < hoy)
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) * (filtroExternas === 'proximas' ? 1 : -1));
+  const varios = new Set(mias.map(x => x.consultorio)).size > 1;
+
+  const mes = hoy.slice(0, 7);
+  const delMes = mias.filter(x => x.date.slice(0, 7) === mes && x.status !== 'Cancelada');
+  const cobradoMes = mias.filter(x => (x.fechaPago || x.date).slice(0, 7) === mes && x.montoPagado != null)
+    .reduce((s, x) => s + Number(x.montoPagado || 0), 0);
+  const sinPago = mias.filter(x => x.status === 'Atendida' && x.montoPagado == null).length;
+
+  const chipEstado = s => `<span class="chip ${s === 'Atendida' ? 'ok' : s === 'Cancelada' ? 'alert' : 'neutral'}">${esc(s)}</span>`;
+  const filas = visibles.map(x => `<tr>
+      <td style="white-space:nowrap">${esc(fmtFechaCorta(x.date))}<br><span class="sub">${esc(rangoHoras(x.time, durExterna(x)))}</span>
+        <br><span class="sub">${esc(etiquetaModalidad(x.modality))}</span></td>
+      <td><span class="nom" title="${esc(x.nombre)}">${esc(x.nombre)}</span>${x.documento ? `<br><span class="sub">DNI ${esc(x.documento)}</span>` : ''}</td>
+      ${varios ? `<td>${esc(nombreCortoDeConsultorio(x.consultorio))}</td>` : ''}
+      <td>${chipEstado(x.status)}</td>
+      <td>${x.montoPagado != null
+        ? `<b>${fmtMoney(x.montoPagado)}</b>${x.fechaPago ? ` <span class="sub">el ${esc(fmtFechaCorta(x.fechaPago))}</span>` : ''}${
+            x.observacion ? `<br><span class="sub" title="${esc(x.observacion)}">${esc(x.observacion.length > 60 ? x.observacion.slice(0, 60) + '…' : x.observacion)}</span>` : ''}`
+        : `<span class="sub">Sin pago registrado</span>${x.observacion ? `<br><span class="sub" title="${esc(x.observacion)}">${esc(x.observacion.slice(0, 60))}</span>` : ''}`}</td>
+      <td style="white-space:nowrap">
+        ${x.status === 'Programada' ? `<button class="btn small secondary" title="Marcar como atendida" aria-label="Marcar como atendida" onclick="marcarExterna('${x.id}','Atendida')">✓</button>` : ''}
+        <button class="btn small secondary" title="Editar" aria-label="Editar" onclick="editarExterna('${x.id}')">✏️</button>
+        <button class="btn small secondary" title="Era de MAGUSA: pasarla a la agenda del centro" aria-label="Era de MAGUSA: pasarla a la agenda del centro" onclick="externaEnEdicion='${x.id}'; volverAMagusa()">↩</button>
+        <button class="btn small secondary" title="Eliminar" aria-label="Eliminar" onclick="eliminarExterna('${x.id}')">🗑</button>
+      </td></tr>`).join('');
+
+  const v = (campo, porDefecto = '') => esc(ed ? (ed[campo] ?? porDefecto) : porDefecto);
+  return `
+    <div class="sectiontitle"><h2>Otro consultorio</h2></div>
+    <p class="hint" style="max-width:820px">Anota aquí lo que atiendes fuera de MAGUSA. Sirve para que
+      <b>tus horarios no se crucen</b>: esas horas quedan ocupadas en tu agenda y el sistema no deja
+      darte un paciente del centro encima. Estos pacientes <b>no se mezclan</b> con los del centro, y lo que
+      te paguen es tuyo: no entra en los pagos ni en las cuentas de MAGUSA. Administración solo ve que
+      esa hora estás ocupada, no a quién atiendes ni cuánto cobras.</p>
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="num">${delMes.length}</div><div class="label">Atenciones afuera este mes</div></div>
+      <div class="kpi ok"><div class="num">${fmtMoney(cobradoMes)}</div><div class="label">Cobrado este mes (registrado)</div></div>
+      <div class="kpi ${sinPago ? 'warn' : 'ok'}"><div class="num">${sinPago}</div><div class="label">Atendidas sin pago registrado</div></div>
+    </div>
+
+    <div class="card" id="ex_form" style="margin-bottom:16px">
+      <div class="field" style="margin-bottom:12px"><label>¿Dónde es la atención?</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn small secondary" onclick="volverAMagusa()">← MAGUSA (paciente del centro)</button>
+          <button type="button" class="btn small">Otro consultorio</button>
+        </div>
+        ${ed ? `<span class="hint">¿Te equivocaste y era de MAGUSA? Toca «← MAGUSA»: se agenda allá con la misma
+          fecha y hora, y esta anotación se quita al guardar la cita.</span>` : ''}</div>
+      ${citaPorMover ? (() => {
+        const c = DB.appointments.find(a => a.id === citaPorMover);
+        const p = c && DB.patients.find(x => x.id === c.patientId);
+        return c ? `<div class="chip warn" style="display:block;white-space:normal;padding:8px 10px;margin-bottom:10px">
+          Estás pasando a otro consultorio la cita de MAGUSA de <b>${esc(p ? p.name : 'un paciente')}</b> del
+          ${esc(fmtFechaCorta(c.date))} a las ${esc(c.time || '')}. Al guardar aquí, esa cita se quita de MAGUSA${
+          puedoEjecutarBajas() ? '' : ' (queda como pedido de baja para administración)'}.
+          <button class="btn small secondary" onclick="citaPorMover=null; renderPanel();">No, dejarla en MAGUSA</button></div>` : '';
+      })() : ''}
+      <h3 style="margin-top:0">${ed ? 'Editar atención' : 'Nueva atención en otro consultorio'}</h3>
+      <div class="formgrid">
+        <div class="field" style="grid-column:1/-1"><label>Consultorio</label>
+          <input id="ex_consultorio" list="ex_consultorios" value="${esc(ed ? ed.consultorio : ultimo)}">
+          <datalist id="ex_consultorios">${consultorios.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+        <div class="field"><label>DNI</label>
+          <div style="display:flex;gap:6px">
+            <input id="ex_dni" inputmode="numeric" maxlength="12" value="${v('documento')}" oninput="completarNombreExterna(false)">
+            <button type="button" class="btn small secondary" title="Buscar el nombre por el DNI"
+              aria-label="Buscar el nombre por el DNI" onclick="completarNombreExterna(true)">🔍</button>
+          </div>
+          <span class="hint" id="ex_dniAviso"></span></div>
+        <div class="field"><label>Nombre completo</label><input id="ex_nombre" value="${v('nombre')}"></div>
+        <div class="field"><label>Fecha de atención</label>
+          <input type="date" id="ex_fecha" value="${v('date')}" onchange="pintarOcupadoExterna()"></div>
+        <div class="field"><label>Hora de la consulta</label>
+          <input type="time" id="ex_hora" value="${v('time')}" onchange="pintarOcupadoExterna()"></div>
+        <div class="field"><label>Duración (minutos)</label>
+          <!-- Propone los tiempos de siempre, pero se puede escribir cualquiera:
+               una evaluación de 50 o de 75 minutos también existe. -->
+          <input type="number" id="ex_dur" list="ex_durs" min="10" max="480" step="5" inputmode="numeric"
+            value="${ed ? durExterna(ed) : 60}" oninput="pintarOcupadoExterna()">
+          <datalist id="ex_durs">${[30, 45, 60, 90, 120].map(m => `<option value="${m}">${m} min</option>`).join('')}</datalist>
+          <span class="hint">Elige uno o escribe otro (entre 10 y 480).</span></div>
+        <div class="field"><label>Modalidad</label>
+          <select id="ex_modalidad" onchange="pintarLugarExterna()">${['Presencial', 'Virtual', 'Domicilio'].map(m =>
+            `<option value="${m}" ${(ed ? ed.modality : 'Presencial') === m ? 'selected' : ''}>${m === 'Domicilio' ? 'A domicilio' : m}</option>`).join('')}</select></div>
+        <div class="field" id="ex_lugarWrap" style="grid-column:span 2"><label id="ex_lugarLabel">Enlace o dirección</label>
+          <input id="ex_lugar" maxlength="500" value="${v('lugar')}"></div>
+        ${ed ? `<div class="field"><label>Estado</label><select id="ex_estado">${['Programada', 'Atendida', 'Cancelada'].map(s =>
+            `<option ${ed.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>` : ''}
+        <div class="field" style="grid-column:1/-1" id="ex_ocupado"></div>
+      </div>
+      <h4 style="margin:14px 0 6px">Pago <span class="hint" style="font-weight:400">— solo si el paciente ya te pagó</span></h4>
+      <div class="formgrid">
+        <div class="field"><label>Monto recibido (S/)</label>
+          <input type="number" min="0" step="0.10" id="ex_monto" value="${ed && ed.montoPagado != null ? esc(ed.montoPagado) : ''}" placeholder="Vacío si todavía no pagó"></div>
+        <div class="field"><label>Fecha de pago</label>
+          <input type="date" id="ex_fechaPago" value="${v('fechaPago')}"></div>
+        <div class="field" style="grid-column:1/-1"><label>Observación</label>
+          <textarea id="ex_obs" rows="2" maxlength="500" placeholder="Ej.: Yape a la cuenta del consultorio · transferencia BCP a mi cuenta · efectivo">${v('observacion')}</textarea></div>
+      </div>
+      <button class="btn" onclick="guardarExterna()">${ed ? 'Guardar cambios' : 'Guardar'}</button>
+      ${ed ? '<button class="btn secondary" onclick="externaEnEdicion=null; renderPanel();">Cancelar</button>' : ''}
+    </div>
+
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+      ${[['proximas', 'Próximas'], ['pasadas', 'Pasadas'], ['todas', 'Todas']].map(([k, t]) =>
+        `<button class="btn small ${filtroExternas === k ? '' : 'secondary'}" onclick="filtroExternas='${k}'; renderPanel();">${t}</button>`).join('')}
+    </div>
+    <div class="tablewrap">${filas
+      ? `<table><tr><th>Fecha y hora</th><th>Paciente</th>${varios ? '<th>Consultorio</th>' : ''}<th>Estado</th><th>Pago</th><th></th></tr>${filas}</table>`
+      : `<div class="empty">${filtroExternas === 'proximas' ? 'No tienes atenciones próximas en otro consultorio.' : 'Todavía no hay nada anotado aquí.'}</div>`}
+    </div>`;
+}
+
+async function guardarExterna(){
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const consultorio = val('ex_consultorio'), nombre = val('ex_nombre');
+  const fecha = val('ex_fecha'), hora = val('ex_hora');
+  const dur = Math.round(Number(val('ex_dur')));
+  if(!(dur >= 10 && dur <= 480)){
+    alert('La duración tiene que estar entre 10 y 480 minutos.');
+    const c = document.getElementById('ex_dur'); if(c) c.focus();
+    return;
+  }
+  const dni = val('ex_dni').replace(/\D/g, '');
+  const montoTxt = val('ex_monto');
+  if(!consultorio){ alert('Escribe en qué consultorio fue la atención.'); return; }
+  if(!nombre){ alert('Falta el nombre completo del paciente.'); return; }
+  if(!fecha || !hora){ alert('Falta la fecha o la hora de la consulta.'); return; }
+  if(dni && dni.length !== 8 && !confirm(`El DNI tiene ${dni.length} dígitos y no 8. ¿Guardarlo así?`)) return;
+  const monto = montoTxt === '' ? null : Number(montoTxt);
+  if(monto !== null && !(monto >= 0)){ alert('El monto no es válido.'); return; }
+
+  const cruce = cruceDeExterna(fecha, hora, dur, externaEnEdicion);
+  const estado = externaEnEdicion ? (val('ex_estado') || 'Programada') : 'Programada';
+  if(cruce && estado !== 'Cancelada'){
+    alert(`No se puede guardar: ${cruce}\n\nUna persona no puede estar en dos consultorios a la vez. Elige otra hora.`);
+    return;
+  }
+
+  // Viene de una cita de MAGUSA anotada por error: esa se quita ANTES,
+  // porque el servidor rechazaría esta por cruzarse con ella misma.
+  if(citaPorMover){
+    const quitada = await quitarCitaMovida(citaPorMover, consultorio);
+    if(!quitada) return;
+  }
+
+  const yo = miFichaDeProfesional();
+  const fila = {
+    id: externaEnEdicion || uid(), professionalId: yo.id, consultorio,
+    documento: dni, nombre, date: fecha, time: hora, duracion: dur, status: estado,
+    modality: val('ex_modalidad') || 'Presencial',
+    lugar: (val('ex_modalidad') || 'Presencial') === 'Presencial' ? '' : val('ex_lugar'),
+    montoPagado: monto, fechaPago: monto === null ? '' : (val('ex_fechaPago') || fecha),
+    observacion: val('ex_obs'),
+  };
+  const antes = DB.atencionesExternas;
+  DB.atencionesExternas = [...(DB.atencionesExternas || []).filter(x => x.id !== fila.id), fila];
+  const ok = await setColl('atencionesExternas', misExternas());
+  if(!ok){ DB.atencionesExternas = antes; renderPanel(); return; }
+  try{ localStorage.setItem('centroPsicologico_ultimoConsultorio', consultorio); }catch(e){}
+  externaEnEdicion = null;
+  showToast('Atención guardada. Esa hora ya figura ocupada en tu agenda.');
+  renderPanel();
+}
+
+function editarExterna(id){
+  externaEnEdicion = id; renderPanel();
+  setTimeout(() => {
+    pintarOcupadoExterna();
+    const f = document.getElementById('ex_form'); if(f) f.scrollIntoView({block:'start', behavior:'smooth'});
+  }, 30);
+}
+
+async function marcarExterna(id, estado){
+  const x = misExternas().find(y => y.id === id); if(!x) return;
+  const antes = DB.atencionesExternas;
+  DB.atencionesExternas = DB.atencionesExternas.map(y => y.id === id ? {...y, status: estado} : y);
+  const ok = await setColl('atencionesExternas', misExternas());
+  if(!ok) DB.atencionesExternas = antes;
+  renderPanel();
+}
+
+/* Es su anotación, no un registro del centro: la borra ella misma, sin
+   pasar por la bandeja de bajas del administrador. */
+async function eliminarExterna(id){
+  const x = misExternas().find(y => y.id === id); if(!x) return;
+  if(!confirm(`¿Eliminar la atención de ${x.nombre} del ${fmtFechaCorta(x.date)} a las ${x.time}?\n\nLa hora queda libre en tu agenda.`)) return;
+  const antes = DB.atencionesExternas;
+  const quedan = misExternas().filter(y => y.id !== id);
+  DB.atencionesExternas = DB.atencionesExternas.filter(y => y.id !== id);
+  // Si era la última, una lista vacía la frenaría el servidor (está para
+  // que un error de lectura no borre todo): por eso se dice cuál se quita.
+  const ok = await setColl('atencionesExternas',
+    quedan.length ? quedan : [{id: x.id, _baja: true}]);
+  if(!ok) DB.atencionesExternas = antes;
+  if(externaEnEdicion === id) externaEnEdicion = null;
+  renderPanel();
 }
 
 function viewMiFicha(){
@@ -3378,6 +4006,8 @@ const TABS = [
   {id:'miFicha', label:'Mi ficha', group:'Hoy'},
   {id:'pacientes', label:'Pacientes', group:'Atención'},
   {id:'citas', label:'Citas', group:'Atención'},
+  {id:'otroConsultorio', label:'Otro consultorio', group:'Atención'},
+  {id:'planes', label:'Planes por activar', group:'Atención'},
   {id:'pruebas', label:'Pruebas psicológicas', group:'Atención'},
   {id:'materiales', label:'Materiales', group:'Atención'},
   {id:'informes', label:'Informes', group:'Atención'},
@@ -3391,6 +4021,7 @@ const TABS = [
   {id:'finanzas', label:'Finanzas', group:'Dinero'},
   {id:'graficos', label:'Gráficos', group:'Dinero'},
   {id:'ideas', label:'Más ingresos', group:'Dinero'},
+  {id:'estadisticas', label:'Estadísticas', group:'Reportes'},
   {id:'reportes', label:'Generar reportes', group:'Reportes'},
   {id:'personal', label:'Cuentas personales', group:'Personal'},
 ];
@@ -3409,7 +4040,12 @@ function pendingAlertCount(){
     const pruebas = typeof pruebasQueUrgen==='function'? pruebasQueUrgen() : 0;
     // El material que se dejó para la casa y la familia todavía no abrió.
     const material = typeof materialesSinAbrir==='function'? materialesSinAbrir() : 0;
-    return citas + pagos + informes + pruebas + material;
+    // Lo que tiene que atender en otro consultorio hoy y los próximos días.
+    const afuera = typeof externasPorAtender==='function'? externasPorAtender().length : 0;
+    // Los planes sugeridos que esperan a quien los activa.
+    const planes = typeof puedoActivarPlanes==='function' && puedoActivarPlanes()
+      ? planesPendientes().length : 0;
+    return citas + pagos + informes + pruebas + material + afuera + planes;
   }catch(e){ return 0; }
 }
 
@@ -3429,6 +4065,11 @@ function tabsDeEstePanel(){
 
 function renderTabs(){
   const nav = document.getElementById('tabs');
+  // A la profesional no se le promete «pagos y finanzas» que no va a ver.
+  const sub = document.getElementById('headerSub');
+  if(sub && !SOLO_PERSONAL) sub.textContent = soyProfesionalDeAtencion()
+    ? 'Mi consulta: pacientes, citas e historia clínica'
+    : 'Pacientes, citas, pagos y finanzas';
   const alertas = pendingAlertCount();
   const groups = [];
   tabsDeEstePanel().forEach(t=>{
@@ -3517,6 +4158,11 @@ document.addEventListener('click', e=>{
 
 function renderPanel(){
   const p = document.getElementById('panel');
+  // Un paso de consultorio a medias se olvida al irse a otra pestaña: si
+  // no, esa atención dejaría de contar como cruce sin que nadie lo sepa.
+  if(currentTab !== 'citas') externaPorMover = null;
+  if(currentTab !== 'otroConsultorio') citaPorMover = null;
+  if(currentTab !== 'pacientes' && currentTab !== 'citas' && typeof citaEnEspera !== 'undefined') citaEnEspera = null;
   switch(currentTab){
     case 'resumen': p.innerHTML = viewResumen(); break;
     case 'alertas': p.innerHTML = viewAlertas(); break;
@@ -3539,6 +4185,7 @@ function renderPanel(){
     case 'informes': p.innerHTML = viewInformes(); break;
     case 'talleres': p.innerHTML = viewTalleres(); break;
     case 'reportes': p.innerHTML = viewReportes(); break;
+    case 'estadisticas': p.innerHTML = viewEstadisticas(); break;
     case 'personal': p.innerHTML = viewPersonal(); if(document.getElementById('pn_category')) togglePersonalCampos(); break;
     case 'finanzas': p.innerHTML = viewFinanzas(); break;
     case 'graficos': p.innerHTML = viewGraficos(); break;
@@ -3546,6 +4193,8 @@ function renderPanel(){
     case 'ideas': p.innerHTML = viewIdeas(); break;
     case 'historia': p.innerHTML = viewHistoria(); break;
     case 'miFicha': p.innerHTML = viewMiFicha(); break;
+    case 'otroConsultorio': p.innerHTML = viewOtroConsultorio(); pintarOcupadoExterna(); pintarLugarExterna(); break;
+    case 'planes': p.innerHTML = viewPlanes(); break;
     case 'mensajes': p.innerHTML = viewMensajesDelDia(); break;
   }
   markScrollableTables();
@@ -3581,6 +4230,7 @@ function toggleForm(id){
     if(id==='payForm' && typeof fillPaymentFromPatient==='function') fillPaymentFromPatient();
     // Un paciente nuevo no tiene historial de paquetes que mostrar: si no
     // se limpia, aparece el del paciente que se editó antes.
+    if(id==='patientForm'){ fichaCompletaAlRegistrar = false; modoDelFormularioDePaciente(); }
     if(id==='patientForm' && !editingPatientId){
       const paqs = document.getElementById('pf_paquetes');
       if(paqs) paqs.innerHTML = '';
@@ -3949,6 +4599,739 @@ async function pedirBajaSiHaceFalta(coleccion, uid, rotulo){
    Trae el teléfono de quien pidió cada baja, no solo su nombre: esto se
    resuelve llamando al profesional, y tener que buscar su número en otra
    pestaña es justo lo que hace que la bandeja no se use. */
+/* ===================== PLANES POR ACTIVAR =====================
+   Después de la primera consulta la que sabe qué necesita el paciente es
+   la psicóloga; el precio, la forma de pago y el cobro son de
+   administración. La profesional SUGIERE el plan —qué, cuántas sesiones,
+   con qué frecuencia, sin precio— y queda con un código (PQ-2026-00001)
+   en «Planes por activar». Administración lo busca por ese código o por
+   el DNI, le pone precio y forma de pago, y lo ACTIVA por el mismo camino
+   de siempre para abrir un paquete (cerrarYAbrirPaquete). El servidor
+   guarda la sugerencia (db/46) y decide quién puede activar
+   (`planes.activar`). */
+let planesCache = null;          // null = todavía no se pidió
+let pidiendoPlanes = false;
+let filtroPlanes = '';
+let puedeActivarPlanesSrv = false;
+
+const FRECUENCIAS_DE_PLAN = ['Semanal', 'Dos veces por semana', 'Quincenal', 'Mensual', 'A convenir'];
+const CONCEPTOS_DE_PLAN = ['Evaluación psicológica', 'Terapia individual', 'Terapia de pareja',
+  'Terapia familiar', 'Terapia de lenguaje', 'Terapia infantil', 'Seguimiento'];
+
+function puedoUsarPlanes(){
+  return STORAGE_MODE === 'api' && !SOLO_PERSONAL && puedo('pacientes.ver');
+}
+function puedoActivarPlanes(){
+  return puedoUsarPlanes() && puedo('planes.activar');
+}
+async function cargarPlanes(){
+  if(!puedoUsarPlanes()){ planesCache = []; return; }
+  try{
+    const r = await fetch(`${API_URL}?accion=planes`, {credentials:'same-origin'});
+    const j = await r.json();
+    planesCache = j.ok ? (j.planes || []) : [];
+    puedeActivarPlanesSrv = !!(j.ok && j.puedeActivar);
+  }catch(e){ planesCache = []; }
+}
+function planesPendientes(){
+  return (planesCache || []).filter(x => x.estado === 'Pendiente');
+}
+function planPendienteDe(pacienteId){
+  return planesPendientes().find(x => x.pacienteId === pacienteId) || null;
+}
+function textoDelPlan(pl){
+  const ses = pl.sesiones ? sesionesDeTexto(pl.sesiones) : '';
+  const que = pl.tipo === 'Paquete'
+    ? `Paquete de ${ses || 'sesiones'}`
+    : `Sesiones sueltas${ses ? ` (unas ${ses})` : ''}`;
+  return `${que} · ${pl.concepto}${pl.frecuencia ? ' · ' + pl.frecuencia : ''}`;
+}
+function irAPlanes(filtro){
+  filtroPlanes = filtro || '';
+  currentTab = 'planes'; renderTabs(); renderPanel();
+}
+
+/* ---------- La profesional sugiere ---------- */
+function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
+  const p = DB.patients.find(x => x.id === pacienteId);
+  if(!p) return;
+  const ya = planPendienteDe(pacienteId);
+  const v = ya || {tipo:'Paquete', sesiones:'', concepto:'', frecuencia:'Semanal', nota:''};
+  document.getElementById('accesoModal').classList.add('open');
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">${ya ? `Corregir el plan ${esc(ya.codigo)}` : 'Sugerir un plan'} para ${esc(p.name)}</h2>
+    ${despuesDeConsulta ? `<p class="hint" style="margin-top:0">Terminó la consulta. Si ya sabes qué
+      necesita, déjalo aquí: administración le pone el precio, conversa la forma de pago y lo activa.</p>` : ''}
+    ${ya ? `<p class="hint">Ya hay un plan esperando activación: lo que escribas aquí lo
+      <b>corrige</b>, con el mismo código.</p>` : ''}
+    <div class="formgrid" style="margin-top:10px">
+      <div class="field"><label>¿Qué tipo de plan?</label>
+        <select id="sp_tipo" onchange="document.getElementById('sp_sesLbl').textContent = this.value==='Paquete' ? 'Sesiones del paquete' : 'Sesiones estimadas (opcional)'">
+          <option value="Paquete" ${v.tipo==='Paquete'?'selected':''}>Paquete de sesiones</option>
+          <option value="Sesiones" ${v.tipo==='Sesiones'?'selected':''}>Sesiones sueltas (paga cada una)</option>
+        </select></div>
+      <div class="field"><label id="sp_sesLbl">${v.tipo==='Paquete' ? 'Sesiones del paquete' : 'Sesiones estimadas (opcional)'}</label>
+        <input type="number" id="sp_sesiones" min="1" max="200" step="1" value="${esc(v.sesiones ?? '')}" placeholder="Ej: 8"></div>
+      <div class="field" style="grid-column:1/-1"><label>¿De qué es?</label>
+        <input id="sp_concepto" list="sp_conceptos" autocomplete="off" value="${esc(v.concepto||'')}"
+               placeholder="Ej: Terapia individual">
+        <datalist id="sp_conceptos">${CONCEPTOS_DE_PLAN.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div>
+      <div class="field"><label>Frecuencia</label>
+        <select id="sp_frecuencia">${FRECUENCIAS_DE_PLAN.map(f=>
+          `<option ${f===(v.frecuencia||'')?'selected':''}>${f}</option>`).join('')}</select></div>
+      <div class="field" style="grid-column:1/-1"><label>Nota para administración (opcional)</label>
+        <textarea id="sp_nota" rows="3" placeholder="Lo que administración necesita para explicárselo a la familia. No la historia clínica: eso va en la nota de sesión.">${esc(v.nota||'')}</textarea></div>
+    </div>
+    <p class="hint">El <b>precio y la forma de pago</b> los pone administración al activarlo.</p>
+    <div id="sp_aviso"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" onclick="enviarPlanSugerido('${pacienteId}','${esc(citaUid||'')}')">
+        ${ya ? 'Guardar la corrección' : 'Enviar a administración'}</button>
+      <button class="btn secondary" onclick="document.getElementById('accesoModal').classList.remove('open')">
+        ${despuesDeConsulta ? 'Ahora no' : 'Cancelar'}</button>
+    </div>`;
+}
+
+async function enviarPlanSugerido(pacienteId, citaUid){
+  const val = id => (document.getElementById(id)||{}).value || '';
+  const aviso = document.getElementById('sp_aviso');
+  const decir = t => { aviso.innerHTML = `<p class="hint alert">${esc(t)}</p>`; };
+  const cuerpo = {
+    pacienteId, citaUid,
+    tipo: val('sp_tipo'),
+    sesiones: parseInt(val('sp_sesiones'), 10) || 0,
+    concepto: val('sp_concepto').trim(),
+    frecuencia: val('sp_frecuencia'),
+    nota: val('sp_nota').trim(),
+  };
+  if(!cuerpo.concepto) return decir('Escribe de qué es el plan.');
+  if(cuerpo.tipo === 'Paquete' && cuerpo.sesiones < 1) return decir('Pon cuántas sesiones tendría el paquete.');
+  try{
+    const r = await fetch(`${API_URL}?accion=sugerir_plan`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(cuerpo)});
+    const j = await r.json();
+    if(!j.ok) return decir(j.error || 'No se pudo guardar el plan.');
+    await cargarPlanes();
+    const p = DB.patients.find(x => x.id === pacienteId) || {};
+    document.getElementById('accesoContent').innerHTML = `
+      <h2 style="margin-top:0">${j.corregido ? 'Plan corregido' : 'Plan enviado a administración'}</h2>
+      <p>Quedó con el código</p>
+      <p style="font-size:1.8em;font-weight:700;letter-spacing:.04em;margin:4px 0 10px">${esc(j.codigo)}</p>
+      <p class="hint">Administración lo encuentra con ese código o con el DNI de ${esc(p.name||'el paciente')}.
+        Mientras no lo active, el paciente sigue como está: no se le cobra nada nuevo.</p>
+      <button class="btn" onclick="document.getElementById('accesoModal').classList.remove('open'); renderPanel()">Listo</button>`;
+  }catch(e){ decir('No se pudo conectar con el servidor. No se guardó nada.'); }
+}
+
+async function retirarPlan(uid){
+  const nota = prompt('¿Por qué lo retiras? (lo lee administración)', '');
+  if(nota === null) return;
+  await resolverPlan(uid, 'Descartado', nota);
+}
+async function descartarPlan(uid){
+  const nota = prompt('¿Por qué no se activa? (lo ve la profesional que lo sugirió)', '');
+  if(nota === null) return;
+  await resolverPlan(uid, 'Descartado', nota);
+}
+async function resolverPlan(uid, estado, nota){
+  try{
+    const r = await fetch(`${API_URL}?accion=resolver_plan`, {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({uid, estado, nota})});
+    const j = await r.json();
+    if(!j.ok){ alert(j.error || 'No se pudo.'); return false; }
+  }catch(e){ alert('No se pudo conectar con el servidor.'); return false; }
+  await cargarPlanes();
+  if(currentTab === 'planes') renderPanel();
+  return true;
+}
+
+/* ---------- Administración activa ---------- */
+function abrirActivarPlan(uid){
+  const pl = (planesCache||[]).find(x => x.uid === uid);
+  if(!pl) return;
+  const p = DB.patients.find(x => x.id === pl.pacienteId);
+  if(!p){ alert('No encuentro a ese paciente en la lista. Prueba con Actualizar.'); return; }
+  if(!puedo('pagos.ver')){
+    alert('Para activar un plan hace falta ver los pagos del paciente. Pídele al administrador que te lo agregue.');
+    return;
+  }
+  const enCurso = p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0 && !esAcompanante(p);
+  const paq = enCurso ? paqueteDe(p) : null;
+  const esPaquete = pl.tipo === 'Paquete';
+  const tarifas = tarifasDeAmbito('paciente');
+  document.getElementById('accesoModal').classList.add('open');
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">Activar ${esc(pl.codigo)} · ${esc(p.name)}</h2>
+    <div class="card" style="padding:10px;margin-bottom:10px">
+      <b>${esc(textoDelPlan(pl))}</b>
+      <div class="hint">Sugerido por ${esc(pl.profesionalNombre || pl.sugeridoPor || '—')} el ${esc(fmtFechaCorta((pl.sugeridoEn||'').slice(0,10)))}</div>
+      ${pl.nota ? `<div style="margin-top:6px;white-space:pre-wrap">${esc(pl.nota)}</div>` : ''}
+    </div>
+    ${esAcompanante(p) ? `<p class="hint alert">${esc(p.name)} consume del paquete de otra persona:
+      el plan se activa en la ficha del titular.</p>` : ''}
+    ${enCurso ? `<p class="hint alert">Tiene en curso <b>${esc(p.packageConcepto||'un paquete')},
+      ${paq ? paq.usadas : p.sessionsUsed} de ${p.packageTotal} sesiones</b>.
+      ${esPaquete ? 'Al activar se cierra y queda en su historial, como con «Nuevo paquete».'
+                  : 'Para pasarlo a sesiones sueltas primero hay que cerrar ese paquete.'}</p>` : ''}
+    ${(!esPaquete && enCurso) ? `
+      <button class="btn" onclick="abrirCierreDePaquete('${p.id}')">Cerrar el paquete en curso</button>` : `
+    <div class="formgrid">
+      ${tarifas.length ? `<div class="field" style="grid-column:1/-1"><label>Tomar el precio de una tarifa (opcional)</label>
+        <select onchange="if(this.value) document.getElementById('ap_precio').value = this.value">
+          <option value="">— elegir —</option>
+          ${tarifas.map(s=>`<option value="${Number(s.price)||''}">${esc(s.name)} · ${esc(String(s.price))}</option>`).join('')}
+        </select></div>` : ''}
+      ${esPaquete ? `
+      <div class="field"><label>Sesiones</label>
+        <input type="number" id="ap_sesiones" min="1" step="1" value="${pl.sesiones||''}"></div>` : ''}
+      <div class="field"><label>${esPaquete ? 'Precio del paquete completo (S/)' : 'Precio por sesión (S/)'}</label>
+        <input type="number" id="ap_precio" step="0.01" min="0" placeholder="${esPaquete ? 'Ej: 450' : 'Ej: 60'}"></div>
+      <div class="field" style="grid-column:1/-1"><label>¿De qué es?</label>
+        <input id="ap_concepto" value="${esc(pl.concepto||'')}"></div>
+      ${esPaquete ? `<div class="field"><label>Desde cuándo cuenta</label>
+        <input type="date" id="ap_desde" value="${todayISO()}"></div>` : ''}
+      <div class="field"><label>Forma de pago acordada</label>
+        <select id="ap_forma">
+          ${(esPaquete ? ['Al contado','En cuotas','Adelanto y saldo'] : ['Pago por sesión','Al contado'])
+            .map(f=>`<option>${f}</option>`).join('')}<option>Otra</option>
+        </select></div>
+      <div class="field" style="grid-column:1/-1"><label>Detalle del acuerdo (opcional)</label>
+        <input id="ap_detalle" placeholder="Ej: 2 cuotas de S/ 225, la segunda el 15"></div>
+    </div>
+    <div id="ap_aviso"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" onclick="confirmarActivarPlan('${pl.uid}')">Activar el plan</button>
+      <button class="btn secondary" onclick="document.getElementById('accesoModal').classList.remove('open')">Cancelar</button>
+    </div>`}`;
+}
+
+async function confirmarActivarPlan(uid){
+  const pl = (planesCache||[]).find(x => x.uid === uid);
+  if(!pl) return;
+  const p = DB.patients.find(x => x.id === pl.pacienteId);
+  if(!p) return;
+  const val = id => (document.getElementById(id)||{}).value || '';
+  const aviso = document.getElementById('ap_aviso');
+  const decir = t => { aviso.innerHTML = `<p class="hint alert">${esc(t)}</p>`; };
+  const esPaquete = pl.tipo === 'Paquete';
+  const precio = Number(val('ap_precio')) || 0;
+  const concepto = val('ap_concepto').trim() || pl.concepto;
+  if(precio <= 0) return decir(esPaquete ? 'Pon el precio del paquete.' : 'Pon el precio por sesión.');
+  let ok;
+  if(esPaquete){
+    const sesiones = parseInt(val('ap_sesiones'), 10) || 0;
+    const desde = val('ap_desde') || todayISO();
+    if(sesiones < 1) return decir('Pon cuántas sesiones tiene el paquete.');
+    const enCurso = p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0;
+    if(enCurso){
+      ok = await cerrarYAbrirPaquete(p.id, {sesiones, precio, desde, concepto});
+    } else {
+      // Sin paquete en curso no hay nada que cerrar: es lo mismo que
+      // elegir «Paquete» en su ficha.
+      p.billingType = 'Paquete';
+      p.packageHolderId = '';
+      p.packageTotal = sesiones;
+      p.packagePrice = precio;
+      p.pricePerSession = redondear(precio/sesiones);
+      p.packageConcepto = concepto;
+      p.sessionsUsed = 0;
+      p.packageStartDate = desde;
+      ok = await setColl('patients', DB.patients);
+    }
+  } else {
+    p.billingType = 'Individual';
+    p.packageHolderId = '';
+    p.packageTotal = 0;
+    p.packagePrice = 0;
+    p.packageConcepto = '';
+    p.pricePerSession = precio;
+    ok = await setColl('patients', DB.patients);
+  }
+  if(!ok) return decir('No se pudo guardar en la ficha del paciente. No se activó nada.');
+  const detalle = val('ap_detalle').trim();
+  const nota = `${esPaquete ? 'Paquete' : 'Por sesión'} ${fmtMoney(precio)} · ${val('ap_forma')}${detalle ? ' · ' + detalle : ''}`;
+  const marcado = await resolverPlan(uid, 'Activado', nota);
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">Plan ${esc(pl.codigo)} activado</h2>
+    <p>${esc(p.name)}: <b>${esc(esPaquete ? `${concepto}, ${sesionesDeTexto(Number(p.packageTotal))}` : `${concepto||'sesiones sueltas'}, por sesión`)}</b>
+      · ${esc(nota)}</p>
+    ${marcado ? '' : `<p class="hint alert">La ficha ya quedó con el plan, pero no se pudo marcar
+      la sugerencia como activada: vuelve a intentarlo desde «Planes por activar».</p>`}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      ${puedo('pagos.registrar') ? `<button class="btn" onclick="document.getElementById('accesoModal').classList.remove('open'); irACobrarPaciente('${p.id}')">💰 Cobrar ahora</button>` : ''}
+      <button class="btn secondary" onclick="document.getElementById('accesoModal').classList.remove('open'); renderPanel()">Listo</button>
+    </div>`;
+}
+
+/* ---------- La pestaña ---------- */
+function viewPlanes(){
+  if(planesCache === null){
+    if(!pidiendoPlanes){
+      pidiendoPlanes = true;
+      cargarPlanes().finally(()=>{ pidiendoPlanes = false; if(currentTab==='planes') renderPanel(); });
+    }
+    return `<div class="sectiontitle"><h2>Planes por activar</h2></div><p class="hint">Cargando…</p>`;
+  }
+  const activa = puedoActivarPlanes();
+  const misPacientes = DB.patients.filter(p => p.active !== false && !esAcompanante(p));
+  return `
+    <div class="sectiontitle"><h2>${activa ? 'Planes por activar' : 'Planes que sugerí'}</h2></div>
+    <p class="hint" style="margin-top:0">${activa
+      ? 'Lo que las profesionales sugirieron después de la consulta. Ponle precio y forma de pago, y actívalo: queda en la ficha del paciente como cualquier paquete.'
+      : 'Lo que sugeriste para tus pacientes. Administración le pone el precio y lo activa; aquí ves en qué quedó.'}</p>
+    <div class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+      <div class="field" style="flex:1;min-width:220px;margin:0"><label>Buscar por código, DNI o nombre</label>
+        <input id="pl_buscar" value="${esc(filtroPlanes)}" placeholder="PQ-2026-00001 o 12345678"
+               oninput="filtroPlanes=this.value; pintarListaDePlanes()"></div>
+      ${misPacientes.length ? `<div class="field" style="min-width:220px;margin:0"><label>Sugerir un plan para…</label>
+        <select onchange="if(this.value){ abrirSugerirPlan(this.value); this.value=''; }">
+          <option value="">— elegir paciente —</option>
+          ${misPacientes.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)))
+            .map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}
+        </select></div>` : ''}
+    </div>
+    <div id="pl_lista">${listaDePlanes()}</div>`;
+}
+function pintarListaDePlanes(){
+  const c = document.getElementById('pl_lista');
+  if(c) c.innerHTML = listaDePlanes();
+}
+function listaDePlanes(){
+  const q = String(filtroPlanes||'').trim().toLowerCase();
+  const coincide = pl => !q
+    || String(pl.codigo||'').toLowerCase().includes(q)
+    || String(pl.documento||'').includes(q)
+    || String(pl.pacienteNombre||'').toLowerCase().includes(q);
+  const todos = (planesCache||[]).filter(coincide);
+  const pend = todos.filter(x => x.estado === 'Pendiente');
+  const hechos = todos.filter(x => x.estado !== 'Pendiente');
+  const activa = puedoActivarPlanes();
+  const tarjeta = pl => {
+    const p = DB.patients.find(x => x.id === pl.pacienteId);
+    const hoy = !p ? '' : (p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0)
+      ? `Hoy: ${esc(p.packageConcepto || 'paquete')}, ${(paqueteDe(p)||{}).usadas ?? p.sessionsUsed} de ${p.packageTotal}`
+      : 'Hoy: sin paquete (sesión por sesión)';
+    return `<div class="card" style="margin:8px 0;padding:12px;border-left:4px solid var(--warn)">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <span class="chip">${esc(pl.codigo)}</span>
+        <b>${esc(pl.pacienteNombre)}</b>
+        ${pl.documento ? `<span class="hint">DNI ${esc(pl.documento)}</span>` : ''}
+        ${activa && pl.telefono ? `<span class="hint">📞 ${esc(pl.telefono)}</span>` : ''}
+      </div>
+      <div style="margin-top:6px"><b>${esc(textoDelPlan(pl))}</b></div>
+      <div class="hint">Sugerido por ${esc(pl.profesionalNombre || pl.sugeridoPor || '—')}
+        · ${esc(fmtFechaCorta((pl.sugeridoEn||'').slice(0,10)))}${activa && hoy ? ' · ' + hoy : ''}</div>
+      ${pl.nota ? `<div style="margin-top:6px;white-space:pre-wrap">${esc(pl.nota)}</div>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        ${activa ? `<button class="btn small" onclick="abrirActivarPlan('${pl.uid}')">✅ Activar</button>
+                    <button class="btn small secondary" onclick="descartarPlan('${pl.uid}')">Descartar</button>`
+                 : `<button class="btn small secondary" onclick="abrirSugerirPlan('${pl.pacienteId}')">✏️ Corregir</button>
+                    <button class="btn small secondary" onclick="retirarPlan('${pl.uid}')">Retirar</button>`}
+      </div>
+    </div>`;
+  };
+  return `
+    <h3 style="margin:14px 0 4px">Esperando activación (${pend.length})</h3>
+    ${pend.length ? pend.map(tarjeta).join('') : `<p class="hint">${q ? 'Nada pendiente con esa búsqueda.' : 'No hay planes esperando.'}</p>`}
+    ${hechos.length ? `<h3 style="margin:18px 0 4px">Resueltos en los últimos 90 días</h3>
+      <div class="tablewrap"><table><thead><tr><th>Código</th><th>Paciente</th><th>Plan</th><th>Quedó</th><th>Por</th><th>Detalle</th></tr></thead><tbody>
+      ${hechos.map(pl=>`<tr>
+        <td>${esc(pl.codigo)}</td>
+        <td>${esc(pl.pacienteNombre)}${pl.documento ? `<div class="sub">${esc(pl.documento)}</div>` : ''}</td>
+        <td>${esc(textoDelPlan(pl))}</td>
+        <td><span class="chip" style="${pl.estado==='Activado' ? 'background:var(--ok-bg,#e6f4ea)' : ''}">${esc(pl.estado)}</span>
+          <div class="sub">${esc(fmtFechaCorta((pl.resueltoEn||'').slice(0,10)))}</div></td>
+        <td>${esc(pl.resueltoPor || '—')}</td>
+        <td>${esc(pl.notaRespuesta || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}`;
+}
+
+/* El aviso en Alertas, solo para quien activa. */
+function bloqueDePlanesPorActivar(){
+  if(!puedoActivarPlanes()) return '';
+  const pend = planesPendientes();
+  if(!pend.length) return '';
+  return `<div class="card" style="border-left:4px solid var(--warn);margin-bottom:12px">
+    <b>📋 ${pend.length} ${pend.length===1 ? 'plan sugerido espera' : 'planes sugeridos esperan'} activación</b>
+    <p class="hint" style="margin:4px 0 8px">Mientras no se active, el paciente no tiene precio ni paquete: la profesional ya hizo su parte.</p>
+    ${pend.slice(0,5).map(pl=>`<div style="margin:4px 0"><span class="chip">${esc(pl.codigo)}</span>
+      ${esc(pl.pacienteNombre)} — ${esc(textoDelPlan(pl))}
+      <span class="hint">(${esc(pl.profesionalNombre||'—')})</span></div>`).join('')}
+    <button class="btn small" style="margin-top:6px" onclick="irAPlanes()">Abrir Planes por activar</button>
+  </div>`;
+}
+
+/* Al cerrar una primera consulta, ofrecer el plan: es cuando la
+   profesional lo tiene en la cabeza. Solo si el paciente no tiene un
+   paquete en curso ni otro plan esperando. */
+function ofrecerPlanTrasConsulta(appt, paciente){
+  if(!puedoUsarPlanes() || !appt || !paciente || esAcompanante(paciente)) return;
+  if((appt.tipoSesion || '') !== 'Consulta') return;
+  if(planPendienteDe(paciente.id)) return;
+  const enCurso = paciente.billingType !== 'Individual' && Number(paciente.packageTotal||0) > 0;
+  if(enCurso) return;
+  setTimeout(()=>abrirSugerirPlan(paciente.id, appt.id, true), 80);
+}
+
+let periodoEstadisticas = 'mes';
+function puedoVerEstadisticas(){ return puedo('reportes.ver') && puedo('ver.todo'); }
+const SUGERENCIAS_DE_REFERIDO = ['Colegio (convenio)', 'Otro paciente', 'Familiar', 'Médico / pediatra',
+  'Redes sociales', 'Página web', 'Llegó por su cuenta'];
+function datalistDeReferidos(){
+  const usados = [...new Set((DB.appointments || []).map(a => (a.referidoPor || '').trim()).filter(Boolean))];
+  const todos = [...new Set([...usados, ...SUGERENCIAS_DE_REFERIDO])];
+  return `<datalist id="dl_referidos">${todos.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+}
+function rangoEstadisticas(clave){
+  const h = new Date(); const a = h.getFullYear(), m = h.getMonth();
+  const iso = (y, mm, d) => fechaLocalISO(new Date(y, mm, d));
+  switch(clave || periodoEstadisticas){
+    case 'mesPasado': return {desde: iso(a, m-1, 1), hasta: iso(a, m, 0), rotulo: 'el mes pasado'};
+    case 'tres':      return {desde: iso(a, m-2, 1), hasta: iso(a, m+1, 0), rotulo: 'los últimos 3 meses'};
+    case 'anio':      return {desde: `${a}-01-01`, hasta: `${a}-12-31`, rotulo: `en ${a}`};
+    case 'todo':      return {desde: '0000-01-01', hasta: '9999-12-31', rotulo: 'desde el inicio'};
+    default:          return {desde: iso(a, m, 1), hasta: iso(a, m+1, 0), rotulo: 'este mes'};
+  }
+}
+/* Niño, adolescente o adulto. Con fecha de nacimiento completa se calcula;
+   sin ella manda la marca de menor de la ficha. Las fichas viejas que solo
+   tienen día y mes NO sirven para la edad (el año sería inventado). */
+function grupoDeEdad(p){
+  const f = p && p.birthDate;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(f || '') && !String(f).startsWith('2000-')){
+    const [y, mm, d] = f.split('-').map(Number);
+    const hoy = new Date();
+    let e = hoy.getFullYear() - y;
+    if(hoy.getMonth()+1 < mm || (hoy.getMonth()+1 === mm && hoy.getDate() < d)) e--;
+    return {g: e < 12 ? 'Niños (0–11)' : e < 18 ? 'Adolescentes (12–17)' : 'Adultos (18+)', conFecha: true};
+  }
+  return {g: p && p.isMinor ? 'Menores sin fecha de nacimiento' : 'Adultos (18+)', conFecha: false};
+}
+
+/* ===================== ESTADÍSTICAS PARA DECIDIR =====================
+   Lo que administración necesita para decidir dónde poner horas, a quién
+   contratar y qué promocionar: qué servicio tiene más DEMANDA y cuál deja
+   más INGRESO (no siempre es el mismo), qué profesional produce más y en
+   qué consultorio, cuándo se llena la agenda, de dónde llegan y quién dejó
+   de venir.
+
+   La unidad es la ATENCIÓN DADA (cita Completada): una agendada todavía no
+   es trabajo hecho, y una cancelada no lo será. El ingreso es el VALOR de
+   esas sesiones (precioDeSesion: lo que cuesta una sesión de ese paciente,
+   con el paquete repartido entre sus sesiones) — dice cuánto generó cada
+   servicio aunque el pago haya entrado otro mes; lo cobrado de verdad va
+   aparte. De los otros consultorios llega a administración solo la hora
+   ocupada, el lugar y la modalidad: ahí se cuentan atenciones y horas,
+   nunca paciente ni plata. */
+function citaDelCentroAtendida(a){ return a && !a.ajena && a.status === 'Completada'; }
+function agruparAtenciones(lista, clave, valor){
+  const m = new Map();
+  lista.forEach(a => {
+    const k = clave(a);
+    if(!m.has(k)) m.set(k, {k, n: 0, pac: new Set(), valor: 0});
+    const g = m.get(k); g.n++; g.pac.add(a.patientId); g.valor += valor(a);
+  });
+  return [...m.values()].map(g => ({k: g.k, n: g.n, pacientes: g.pac.size, valor: g.valor}))
+    .sort((a, b) => b.n - a.n || b.valor - a.valor);
+}
+/* El que más tiene, o los que empatan: decir «Virtual» cuando Virtual,
+   Presencial y Domicilio tienen una cada una es inventar un ganador. */
+function liderDe(filas, campo){
+  const max = Math.max(0, ...filas.map(f => f[campo]));
+  if(!max) return {
+    k: '', filas: []};
+  const top = filas.filter(f => f[campo] === max);
+  const nombres = top.map(f => f.k);
+  return {k: nombres.length > 1 ? nombres.slice(0, -1).join(', ') + ' y ' + nombres[nombres.length - 1] : nombres[0], filas: top, empate: top.length > 1, n: max};
+}
+const barraEst = (parte, max) => `<div class="barwrap"><div class="bar" style="width:${max ? Math.round(parte*100/max) : 0}%"></div></div>`;
+const pctEst = (a, b) => b ? Math.round(a * 100 / b) + '%' : '—';
+const horasEst = h => (Math.round(h * 10) / 10).toLocaleString('es-PE');
+
+function cuadroDeServicio(titulo, filas, conDinero){
+  const total = filas.reduce((s, f) => s + f.n, 0);
+  const totalV = filas.reduce((s, f) => s + f.valor, 0);
+  if(!total) return `<div class="card"><h3 style="margin-top:0">${titulo}</h3><p class="hint">Sin atenciones en el período.</p></div>`;
+  const maxN = Math.max(...filas.map(f => f.n)), maxV = Math.max(...filas.map(f => f.valor), 0);
+  const masDemanda = liderDe(filas, 'n');
+  const masIngreso = liderDe(filas, 'valor');
+  const enteros = conDinero && typeof enterosQueSuman === 'function'
+    ? enterosQueSuman(filas.map(f => f.valor)) : filas.map(f => Math.round(f.valor));
+  return `<div class="card"><h3 style="margin-top:0">${titulo}</h3>
+    <p class="hint" style="margin:-4px 0 8px">${masDemanda.empate ? 'Empatan en demanda' : 'Más demanda'}: <b>${esc(masDemanda.k)}</b>${conDinero && maxV > 0
+      ? ` · ${masIngreso.empate ? 'empatan en ingreso' : 'más ingreso'}: <b>${esc(masIngreso.k)}</b>` : ''}</p>
+    <div class="tablewrap"><table>
+      <tr><th></th><th>Atenciones</th><th style="min-width:90px">Demanda</th><th>Pacientes</th>
+        ${conDinero ? '<th>Ingreso generado</th><th style="min-width:90px">Del ingreso</th>' : ''}</tr>
+      ${filas.map((f, i) => `<tr><td><b>${esc(f.k)}</b></td><td>${f.n}</td>
+        <td>${pctEst(f.n, total)}${barraEst(f.n, maxN)}</td><td>${f.pacientes}</td>
+        ${conDinero ? `<td>S/ ${enteros[i].toLocaleString('es-PE')}</td><td>${pctEst(f.valor, totalV)}${barraEst(f.valor, maxV)}</td>` : ''}</tr>`).join('')}
+    </table></div></div>`;
+}
+
+function viewEstadisticas(){
+  const {desde, hasta, rotulo} = rangoEstadisticas();
+  const en = d => (d || '') >= desde && (d || '') <= hasta;
+  const hoy = todayISO();
+  const minSesion = Number((DB.centerInfo || {}).sessionMinutes || 60);
+  const conDinero = veoElDineroDelCentro();
+  const pac = id => DB.patients.find(p => p.id === id);
+  const valor = a => conDinero ? (Number(precioDeSesion(pac(a.patientId) || {})) || 0) : 0;
+  const todas = (DB.appointments || []).filter(a => !a.ajena);
+  const citas = todas.filter(a => en(a.date));
+  const dadas = citas.filter(citaDelCentroAtendida);
+  const noVino = citas.filter(a => a.status === 'No asistió');
+  const canceladas = citas.filter(a => a.status === 'Cancelada');
+  const agendadas = citas.filter(a => ['Programada','Confirmada','Reprogramada'].includes(a.status) && (a.date || '') >= hoy);
+  const total = dadas.length;
+  const valorTotal = dadas.reduce((s, a) => s + valor(a), 0);
+  const cobrado = conDinero ? (DB.payments || []).filter(p => en(p.date)).reduce((s, p) => s + (Number(p.amount) || 0), 0) : 0;
+  const porCobrar = conDinero ? DB.patients.reduce((s, p) => s + (esAcompanante(p) ? 0 : deudaVencida(p)), 0) : 0;
+
+  // ---- Por servicio
+  const edadDe = a => grupoDeEdad(pac(a.patientId));
+  const sinFecha = dadas.filter(a => !edadDe(a).conFecha).length;
+  const porEdad = agruparAtenciones(dadas, a => edadDe(a).g, valor);
+  const porModalidad = agruparAtenciones(dadas, a => a.modality || 'Sin dato', valor);
+  const etiquetaTipo = a => { const t = (typeof TIPOS_DE_SESION !== 'undefined' ? TIPOS_DE_SESION : [])
+      .find(x => x.clave === (a.tipoSesion || 'Terapia')); return t ? t.etiqueta : (a.tipoSesion || 'Terapia'); };
+  const porTipo = agruparAtenciones(dadas, etiquetaTipo, valor);
+  const porSala = agruparAtenciones(dadas, a => a.modality === 'Presencial' ? (a.room || 'Presencial sin sala') : (a.modality || 'Sin dato'), valor);
+
+  // ---- Profesional × lugar: MAGUSA por modalidad y cada consultorio de afuera.
+  const externas = (DB.atencionesExternas || []).filter(x => en(x.date) && x.status !== 'Cancelada'
+    && (x.status === 'Atendida' || (x.date || '') < hoy));
+  const nombreDeFuera = x => x.consultorio || CONSULTORIO_EXTERNO_POR_DEFECTO;
+  const lugarDe = a => `MAGUSA · ${a.modality || 'Sin dato'}`;
+  const lugares = [...new Set([...dadas.map(lugarDe), ...externas.map(nombreDeFuera)])]
+    .sort((a, b) => (a.startsWith('MAGUSA') ? 0 : 1) - (b.startsWith('MAGUSA') ? 0 : 1) || a.localeCompare(b));
+  const matriz = DB.professionals.map(pr => {
+    const suyas = dadas.filter(a => a.professionalId === pr.id);
+    const fuera = externas.filter(x => x.professionalId === pr.id);
+    const celdas = {};
+    lugares.forEach(l => celdas[l] = {n: 0, min: 0});
+    suyas.forEach(a => { const c = celdas[lugarDe(a)]; c.n++; c.min += minSesion; });
+    fuera.forEach(x => { const c = celdas[nombreDeFuera(x)]; c.n++; c.min += durExterna(x); });
+    const citasSuyas = citas.filter(a => a.professionalId === pr.id);
+    return {pr, celdas, n: suyas.length, fuera: fuera.length,
+      pacientes: new Set(suyas.map(a => a.patientId)).size,
+      horas: suyas.length * minSesion / 60,
+      noVino: citasSuyas.filter(a => a.status === 'No asistió').length,
+      valor: suyas.reduce((s, a) => s + valor(a), 0)};
+  }).filter(f => f.n || f.fuera || f.noVino).sort((a, b) => b.n - a.n);
+  const maxCelda = Math.max(1, ...matriz.flatMap(f => lugares.map(l => f.celdas[l].n)));
+  const celda = c => c.n
+    ? `<td style="background:color-mix(in srgb, var(--primary) ${Math.round(8 + 50 * c.n / maxCelda)}%, transparent)">
+        <b>${c.n}</b> <span class="sub">${horasEst(c.min / 60)} h</span></td>`
+    : `<td class="hint">—</td>`;
+  const totalLugar = l => matriz.reduce((s, f) => s + f.celdas[l].n, 0);
+  const totalTodo = lugares.reduce((s, l) => s + totalLugar(l), 0);
+
+  // ---- Tendencia de 6 meses (no depende del período elegido)
+  const primeraVez = new Map();
+  // Nuevo es quien tuvo su PRIMERA ATENCIÓN en el período: el que agendó y
+  // no vino todavía no es paciente del centro.
+  [...todas].filter(citaDelCentroAtendida)
+    .sort((a, b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')))
+    .forEach(a => { if(!primeraVez.has(a.patientId)) primeraVez.set(a.patientId, a.date || ''); });
+  const ahora = new Date();
+  const meses = [...Array(6)].map((_, i) => {
+    const d = new Date(ahora.getFullYear(), ahora.getMonth() - 5 + i, 1);
+    const ym = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    const delMes = todas.filter(a => (a.date || '').startsWith(ym));
+    const at = delMes.filter(citaDelCentroAtendida);
+    const nv = delMes.filter(a => a.status === 'No asistió').length;
+    return {ym, rot: d.toLocaleDateString('es-PE', {month: 'short', year: '2-digit'}),
+      n: at.length, nuevos: [...primeraVez.values()].filter(f => f.startsWith(ym)).length,
+      valor: at.reduce((s, a) => s + valor(a), 0), noVino: pctEst(nv, at.length + nv),
+      cobrado: conDinero ? (DB.payments || []).filter(p => (p.date || '').startsWith(ym)).reduce((s, p) => s + (Number(p.amount) || 0), 0) : 0};
+  });
+  const maxMes = Math.max(1, ...meses.map(m => m.n));
+
+  // ---- Nuevos y si siguieron: la consulta que no se convierte en tratamiento
+  const nuevos = [...primeraVez.entries()].filter(([, f]) => en(f)).map(([id]) => id);
+  const atendidasDe = id => todas.filter(a => a.patientId === id && citaDelCentroAtendida(a)).length;
+  const siguieron = nuevos.filter(id => atendidasDe(id) >= 2).length;
+  const soloUna = nuevos.filter(id => atendidasDe(id) === 1).length;
+
+  // ---- Cuándo se llena la agenda
+  const DIAS = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+  const DIAS_LARGOS = ['lunes','martes','miércoles','jueves','viernes','sábado','domingo'];
+  const FRANJAS = [['Mañana', '00:00', '12:00'], ['Tarde', '12:00', '18:00'], ['Noche', '18:00', '24:00']];
+  const grilla = FRANJAS.map(() => DIAS.map(() => 0));
+  dadas.forEach(a => {
+    if(!a.date) return;
+    const [y, m, d] = a.date.split('-').map(Number);
+    const dia = (new Date(y, m-1, d).getDay() + 6) % 7;
+    const t = a.time || '09:00';
+    const fr = FRANJAS.findIndex(([, ini, fin]) => t >= ini && t < fin);
+    if(fr >= 0) grilla[fr][dia]++;
+  });
+  const maxG = Math.max(1, ...grilla.flat());
+  let pico = {n: 0};
+  grilla.forEach((fila, fr) => fila.forEach((n, d) => { if(n > pico.n) pico = {n, txt: `${DIAS_LARGOS[d]} por la ${FRANJAS[fr][0].toLowerCase()}`}; }));
+
+  // ---- Quién dejó de venir: activo, sin atención en 30 días y sin nada agendado
+  const hace30 = fechaLocalISO(new Date(Date.now() - 30 * 86400000));
+  const dejaron = DB.patients.filter(p => p.active !== false).map(p => {
+    const suyas = todas.filter(a => a.patientId === p.id);
+    const ultima = suyas.filter(citaDelCentroAtendida).map(a => a.date || '').sort().pop() || '';
+    const futura = suyas.some(a => (a.date || '') >= hoy && !['Cancelada','No asistió','Completada'].includes(a.status));
+    return {p, ultima, futura};
+  }).filter(x => x.ultima && x.ultima < hace30 && !x.futura).sort((a, b) => b.ultima.localeCompare(a.ultima));
+
+  // ---- De dónde llegan: por PACIENTE, no por sesión
+  const primeraRef = new Map();
+  [...todas].filter(a => (a.referidoPor || '').trim())
+    .sort((a, b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')))
+    .forEach(a => { if(!primeraRef.has(a.patientId)) primeraRef.set(a.patientId, a.referidoPor.trim()); });
+  const porReferido = agruparAtenciones(dadas, a => primeraRef.get(a.patientId) || 'Sin anotar', valor);
+  const totalPac = new Set(dadas.map(a => a.patientId)).size;
+
+  // ---- Planes sugeridos: cuántas consultas terminaron en plan
+  const planes = Array.isArray(planesCache) ? planesCache.filter(x => en((x.sugeridoEn || x.sugerido_en || '').slice(0, 10))) : [];
+  const planesPor = e => planes.filter(x => x.estado === e).length;
+
+  // ---- Lo que dicen los números: frases con la decisión ya pensada
+  const lecturas = [];
+  if(total){
+    const m1 = liderDe(porModalidad, 'n'), mV = liderDe(porModalidad, 'valor');
+    lecturas.push((m1.empate ? `En modalidad empatan <b>${esc(m1.k)}</b> (${m1.n} ${m1.n === 1 ? 'atención' : 'atenciones'} cada una)` : `La modalidad con más demanda es <b>${esc(m1.k)}</b> (${pctEst(m1.n, total)} de las atenciones)`)
+      + (conDinero && mV.k && !mV.empate && mV.k !== m1.k ? `; la que más ingreso deja es <b>${esc(mV.k)}</b>.` : '.'));
+    const e1 = liderDe(porEdad, 'n');
+    lecturas.push(e1.empate ? `Se atiende por igual a <b>${esc(e1.k.replace(/ \([^)]*\)/g, '').toLowerCase())}</b>.`
+      : `Se atiende sobre todo a <b>${esc(e1.k.replace(/ \([^)]*\)/g, '').toLowerCase())}</b> (${pctEst(e1.n, total)}).`);
+    if(matriz.length > 1) lecturas.push(`<b>${esc(matriz[0].pr.name)}</b> es quien más atiende en MAGUSA: ${matriz[0].n} atenciones (${pctEst(matriz[0].n, total)}).`);
+    const fueraTot = externas.length;
+    if(fueraTot) lecturas.push(`Además, el equipo hizo <b>${fueraTot}</b> ${fueraTot === 1 ? 'atención' : 'atenciones'} en otros consultorios: horas que no se produjeron aquí.`);
+    const tasaNV = (noVino.length) / (total + noVino.length);
+    if(tasaNV >= 0.15) lecturas.push(`<b>${pctEst(noVino.length, total + noVino.length)}</b> de las citas fueron «no vino»: vale la pena reforzar el recordatorio o pedir adelanto para reservar.`);
+    if(pico.n) lecturas.push(`El momento más pedido es el <b>${pico.txt}</b>: si hay que sumar horas o consultorio, es ahí.`);
+  }
+  if(nuevos.length) lecturas.push(`${nuevos.length} ${nuevos.length === 1 ? 'paciente llegó' : 'pacientes llegaron'} por primera vez; <b>${siguieron}</b> ya ${siguieron === 1 ? 'volvió' : 'volvieron'} a una segunda sesión`
+    + (soloUna ? ` y ${soloUna} ${soloUna === 1 ? 'vino' : 'vinieron'} solo una vez.` : '.'));
+  if(dejaron.length) lecturas.push(`<b>${dejaron.length}</b> ${dejaron.length === 1 ? 'paciente activo dejó' : 'pacientes activos dejaron'} de venir hace más de un mes y no ${dejaron.length === 1 ? 'tiene' : 'tienen'} cita: una llamada puede recuperarlos.`);
+  const refConocido = porReferido.filter(r => r.k !== 'Sin anotar');
+  if(refConocido.length) lecturas.push(`El canal que más pacientes trae es <b>${esc(refConocido.sort((a,b)=>b.pacientes-a.pacientes)[0].k)}</b>.`);
+
+  return `
+    <div class="sectiontitle"><h2>Estadísticas para decidir</h2></div>
+    <div class="card" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      ${[['mes','Este mes'],['mesPasado','Mes pasado'],['tres','Últimos 3 meses'],['anio','Este año'],['todo','Todo']].map(([k,t]) =>
+        `<button class="btn small ${periodoEstadisticas===k?'':'secondary'}" onclick="periodoEstadisticas='${k}'; renderPanel();">${t}</button>`).join('')}
+      <span class="hint" style="margin-left:6px">Atenciones dadas (citas completadas) ${rotulo}.</span>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi ok"><div class="num">${total}</div><div class="label">Atenciones dadas</div></div>
+      <div class="kpi"><div class="num">${totalPac}</div><div class="label">Pacientes atendidos</div></div>
+      <div class="kpi"><div class="num">${nuevos.length}</div><div class="label">Pacientes nuevos</div></div>
+      <div class="kpi"><div class="num">${horasEst(total * minSesion / 60)}</div><div class="label">Horas de atención</div></div>
+      <div class="kpi ${noVino.length / Math.max(1, total + noVino.length) >= .15 ? 'warn' : ''}"><div class="num">${pctEst(noVino.length, total + noVino.length)}</div>
+        <div class="label">No vinieron (${noVino.length}) · canceladas ${canceladas.length}</div></div>
+      <div class="kpi"><div class="num">${agendadas.length}</div><div class="label">Agendadas por atender</div></div>
+      ${conDinero ? `
+      <div class="kpi ok"><div class="num">${fmtSoles(valorTotal)}</div><div class="label">Ingreso generado (valor de lo atendido)</div></div>
+      <div class="kpi"><div class="num">${fmtSoles(cobrado)}</div><div class="label">Cobrado en el período</div></div>
+      <div class="kpi ${porCobrar > 0 ? 'alert' : 'ok'}"><div class="num">${fmtSoles(porCobrar)}</div><div class="label">Atendido y sin pagar (hoy)</div></div>
+      <div class="kpi"><div class="num">${total ? fmtSoles(valorTotal / total) : '—'}</div><div class="label">Valor promedio por sesión</div></div>` : ''}
+    </div>
+
+    ${lecturas.length ? `<div class="card" style="margin-bottom:16px;border-left:4px solid var(--accent)">
+      <h3 style="margin-top:0">Lo que dicen los números</h3>
+      <ul style="margin:0;padding-left:18px;line-height:1.7">${lecturas.map(l => `<li>${l}</li>`).join('')}</ul></div>` : ''}
+
+    <div class="card" style="margin-bottom:16px"><h3 style="margin-top:0">¿Qué profesional produce más, y en qué consultorio?</h3>
+      <p class="hint" style="margin:-4px 0 8px">Atenciones y horas de cada una en cada lugar. Lo más oscuro es donde más trabaja.</p>
+      <div class="tablewrap"><table>
+        <tr><th>Profesional</th>${lugares.map(l => `<th>${esc(l)}</th>`).join('')}<th>Total</th>
+          <th>Pacientes</th><th>No vinieron</th>${conDinero ? '<th>Ingreso generado en MAGUSA</th>' : ''}</tr>
+        ${matriz.length ? matriz.map(f => `<tr><td><b>${esc(f.pr.name)}</b></td>${lugares.map(l => celda(f.celdas[l])).join('')}
+          <td><b>${f.n + f.fuera}</b> <span class="sub">${pctEst(f.n + f.fuera, totalTodo)}</span></td>
+          <td>${f.pacientes}</td><td>${f.noVino}${f.noVino ? ` <span class="sub">${pctEst(f.noVino, f.n + f.noVino)}</span>` : ''}</td>
+          ${conDinero ? `<td>${fmtSoles(f.valor)} <span class="sub">${pctEst(f.valor, valorTotal)}</span></td>` : ''}</tr>`).join('')
+          + `<tr><td><b>Total</b></td>${lugares.map(l => `<td><b>${totalLugar(l)}</b> <span class="sub">${pctEst(totalLugar(l), totalTodo)}</span></td>`).join('')}
+             <td><b>${totalTodo}</b></td><td></td><td></td>${conDinero ? `<td><b>${fmtSoles(valorTotal)}</b></td>` : ''}</tr>`
+          : `<tr><td colspan="${lugares.length + (conDinero ? 5 : 4)}" class="hint">Sin atenciones en el período.</td></tr>`}
+      </table></div>
+      <p class="hint">De los otros consultorios solo llega la hora ocupada: se cuentan atenciones y horas, sin pacientes ni montos.</p></div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px">
+      ${cuadroDeServicio('¿Presencial, virtual o a domicilio?', porModalidad, conDinero)}
+      ${cuadroDeServicio('¿Niños, adolescentes o adultos?', porEdad, conDinero)}
+      ${cuadroDeServicio('¿Qué tipo de sesión?', porTipo, conDinero)}
+      ${cuadroDeServicio('Dentro de MAGUSA, ¿qué sala?', porSala, conDinero)}
+    </div>
+    ${sinFecha ? `<p class="hint">${sinFecha} de ${total} atenciones son de pacientes sin fecha de nacimiento completa: se contaron por la marca de menor de su ficha.
+      Completar la fecha en la ficha hace exacto el cuadro de edades.</p>` : ''}
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-top:16px">
+      <div class="card"><h3 style="margin-top:0">Cómo viene el centro (últimos 6 meses)</h3>
+        <div class="tablewrap"><table>
+          <tr><th>Mes</th><th style="min-width:110px">Atenciones</th><th>Nuevos</th><th>No vino</th>
+            ${conDinero ? '<th>Generado</th><th>Cobrado</th>' : ''}</tr>
+          ${meses.map(m => `<tr><td><b>${esc(m.rot)}</b></td><td>${m.n}${barraEst(m.n, maxMes)}</td><td>${m.nuevos}</td><td>${m.noVino}</td>
+            ${conDinero ? `<td>${fmtSoles(m.valor)}</td><td>${fmtSoles(m.cobrado)}</td>` : ''}</tr>`).join('')}
+        </table></div>
+        <p class="hint">«Generado» es el valor de las sesiones atendidas ese mes; «Cobrado», lo que entró a caja. Si el cobrado queda atrás mes tras mes, se está atendiendo a crédito.</p></div>
+
+      <div class="card"><h3 style="margin-top:0">¿Cuándo se llena la agenda?</h3>
+        <div class="tablewrap"><table>
+          <tr><th></th>${DIAS.map(d => `<th>${d}</th>`).join('')}</tr>
+          ${FRANJAS.map(([nom], fr) => `<tr><td><b>${nom}</b></td>${grilla[fr].map(n => n
+            ? `<td style="background:color-mix(in srgb, var(--primary) ${Math.round(8 + 55 * n / maxG)}%, transparent)"><b>${n}</b></td>`
+            : '<td class="hint">·</td>').join('')}</tr>`).join('')}
+        </table></div>
+        <p class="hint">Atenciones dadas por día y franja (mañana antes de 12, tarde hasta las 6, noche después).
+          ${pico.n ? `El pico es el <b>${pico.txt}</b>.` : ''}</p></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-top:16px">
+      ${cuadroDeServicio('¿De dónde llegan?', porReferido, conDinero)}
+      <div class="card"><h3 style="margin-top:0">¿Se quedan?</h3>
+        <table>
+          <tr><td>Pacientes nuevos ${rotulo}</td><td style="text-align:right"><b>${nuevos.length}</b></td></tr>
+          <tr><td>…que ya volvieron a una 2.ª sesión</td><td style="text-align:right"><b>${siguieron}</b> <span class="sub">${pctEst(siguieron, nuevos.length)}</span></td></tr>
+          <tr><td>…que vinieron una sola vez</td><td style="text-align:right"><b>${soloUna}</b></td></tr>
+          ${Array.isArray(planesCache) ? `
+          <tr><td>Planes sugeridos ${rotulo}</td><td style="text-align:right"><b>${planes.length}</b></td></tr>
+          <tr><td>…activados · pendientes · descartados</td><td style="text-align:right">${planesPor('Activado')} · ${planesPor('Pendiente')} · ${planesPor('Descartado')}</td></tr>` : ''}
+          <tr><td>Activos que dejaron de venir (+30 días, sin cita)</td><td style="text-align:right"><b style="color:${dejaron.length ? 'var(--alert)' : 'inherit'}">${dejaron.length}</b></td></tr>
+        </table>
+        ${dejaron.length ? `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Ver a quiénes llamar</summary>
+          <div class="tablewrap"><table><tr><th>Paciente</th><th>Última atención</th><th>Profesional</th></tr>
+          ${dejaron.slice(0, 30).map(x => `<tr><td>${esc(x.p.name)}</td><td>${fmtFechaCorta(x.ultima)}</td>
+            <td>${esc(findName(DB.professionals, x.p.professionalId) || '—')}</td></tr>`).join('')}</table></div></details>` : ''}
+      </div>
+    </div>`;
+}
+
+/* Lo esencial de las estadísticas, arriba en el Resumen de administración:
+   lo que no se ve al entrar no se usa para decidir. */
+function estadisticasEnResumen(){
+  if(!puedoVerEstadisticas()) return '';
+  const {desde, hasta} = rangoEstadisticas('mes');
+  const dadas = (DB.appointments || []).filter(a => citaDelCentroAtendida(a) && a.date >= desde && a.date <= hasta);
+  if(!dadas.length) return '';
+  const top = (fn) => liderDe(agruparAtenciones(dadas, fn, () => 0), 'n');
+  const mod = top(a => a.modality || 'Sin dato');
+  const edad = top(a => grupoDeEdad(DB.patients.find(p => p.id === a.patientId)).g);
+  const prof = top(a => findName(DB.professionals, a.professionalId) || '—');
+  const fuera = (DB.atencionesExternas || []).filter(x => (x.date || '') >= desde && (x.date || '') <= hasta && x.status !== 'Cancelada').length;
+  const n = dadas.length, p = x => Math.round(x.n * 100 / n) + '%';
+  return `<div class="card" style="margin-bottom:16px;cursor:pointer" onclick="currentTab='estadisticas'; renderTabs(); renderPanel();">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+      <h3 style="margin:0">Este mes en números</h3><span class="hint">Ver todas las estadísticas →</span></div>
+    <div class="kpi-grid" style="margin:10px 0 0">
+      <div class="kpi"><div class="num">${n}</div><div class="label">Atenciones dadas</div></div>
+      <div class="kpi"><div class="num" style="font-size:20px">${esc(mod.k)}</div><div class="label">Modalidad más pedida · ${p(mod)}</div></div>
+      <div class="kpi"><div class="num" style="font-size:20px">${esc(edad.k.replace(/ \([^)]*\)/g, ''))}</div><div class="label">A quién se atiende más · ${p(edad)}</div></div>
+      <div class="kpi"><div class="num" style="font-size:20px">${esc(prof.filas.map(f => nombreDePila(f.k)).join(' y '))}</div><div class="label">${prof.empate ? 'Empatan en atenciones' : 'Quien más atiende'} · ${prof.n}</div></div>
+      ${fuera ? `<div class="kpi"><div class="num">${fuera}</div><div class="label">Atenciones del equipo en otros consultorios</div></div>` : ''}
+    </div></div>`;
+}
+
 async function cargarBajasPendientes(){
   if(STORAGE_MODE !== 'api' || !puedoEjecutarBajas()) { bajasPendientes = []; return; }
   try{
@@ -4024,8 +5407,19 @@ async function resolverBaja(uid, confirmar){
 
 /* Los que hay que mirar hoy: vencidos primero, que son los que no
    deberían estar atendiendo. */
+/* La ficha de quien entró, si es profesional. Su id en el panel es el uid
+   de su persona, que manda el servidor en la sesión. */
+function miFichaDeProfesional(){
+  const uid = usuarioDelPanel && usuarioDelPanel.persona_uid;
+  return uid ? (DB.professionals||[]).find(p => p.id === uid) || null : null;
+}
+
 function profesionalesPorVencer(){
-  return (DB.professionals||[])
+  // La profesional ve solo su colegiatura: la de sus colegas no es asunto suyo.
+  const base = soyProfesionalDeAtencion()
+    ? [miFichaDeProfesional()].filter(Boolean)
+    : (DB.professionals||[]);
+  return base
     .map(pr => ({pr, e: estadoDeHabilitacion(pr)}))
     .filter(x => ['vencida','porVencer','no','sinFecha'].includes(x.e.clave))
     // Sin fecha va al final: hay que ponerla, pero no es lo mismo que
@@ -4360,10 +5754,10 @@ function selectorDePaciente(pre, opciones){
   const cb = o.alElegir ? `; ${o.alElegir}` : '';
   return `<div style="position:relative">
     <input type="text" id="${pre}_buscar" autocomplete="off" style="margin-bottom:6px"
-           placeholder="${esc(o.marcador || 'Escribe para buscar por nombre o DNI…')}"
+           placeholder="${esc(o.marcador || 'DNI o nombre del paciente…')}"
            oninput="buscarPacienteEn('${pre}', this.value)">
     <div id="${pre}_resultados" class="searchDropdown" style="display:none"></div>
-    <select id="${pre}_paciente" onchange="pintarPacienteEn('${pre}')${cb}">
+    <select id="${pre}_paciente" onchange="pintarPacienteEn('${pre}')${cb}" style="display:none">
       <option value="">— o elígelo de la lista —</option>
       ${lista.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}
     </select>
@@ -4371,6 +5765,44 @@ function selectorDePaciente(pre, opciones){
   </div>`;
 }
 
+/* Buscar a un paciente con lo que uno recuerda: el DNI, una parte del
+   nombre, o el nombre mal escrito. Primero lo que coincide de verdad; si
+   no hay nada, los parecidos («luis» encuentra a «Luiz» y a «Luis Ángel»),
+   marcados como tales para que nadie elija al equivocado creyendo que
+   coincidía. */
+function distanciaCorta(a, b){
+  if(Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({length:a.length+1}, (_,i)=>[i]);
+  for(let j=1;j<=b.length;j++) d[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++)
+    d[i][j] = Math.min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return d[a.length][b.length];
+}
+function pacientesParaBuscar(lista, q){
+  const exactos = lista.filter(p => pacienteCoincide(p, q)).slice(0, 8);
+  const palabras = sinTildes(q).split(/\s+/).filter(w => w.length >= 3 && !/^\d+$/.test(w));
+  if(!palabras.length || exactos.length >= 8) return {lista: exactos, exactos, otros: [], parecidos:false};
+  const puntaje = p => {
+    const suyas = sinTildes([p.name, p.guardianName].filter(Boolean).join(" ")).split(/[\s,]+/).filter(Boolean);
+    return palabras.reduce((s, w) => s + (suyas.some(x => x.startsWith(w.slice(0,3)) || (w.length>=4 && distanciaCorta(w, x.slice(0, w.length+1)) <= (w.length>=6?2:1))) ? 1 : 0), 0);
+  };
+  const otros = lista.filter(p => !exactos.includes(p)).map(p => ({p, n: puntaje(p)})).filter(x => x.n > 0)
+    .sort((a,b) => b.n - a.n).slice(0, 8 - exactos.length).map(x => x.p);
+  return {lista: exactos.concat(otros), exactos, otros, parecidos: !exactos.length && otros.length > 0};
+}
+function filasDePacientes(r, alElegir){
+  const fila = p=>`<div class="searchResultRow" onclick="${alElegir(p)}">
+        <b>${esc(p.name)}</b><br><span class="hint">DNI: ${esc(p.dni||"—")}${
+          p.isMinor && p.guardianName? " · apoderado: "+esc(p.guardianName):""}</span></div>`;
+  return r.exactos.map(fila).join("")
+    + (r.otros.length ? `<div class="hint" style="padding:6px 10px 0">${r.exactos.length ? "También parecidos:" : "No hay uno igual. Parecidos:"}</div>` : "")
+    + r.otros.map(fila).join("");
+}
+function sinCoincidenciasDe(q){
+  return /^\d{1,7}$/.test(q.trim())
+    ? `<div class="hint" style="padding:10px">Sigue escribiendo el DNI (8 números).</div>`
+    : `<div class="hint" style="padding:10px">Sin coincidencias. Si es nuevo, escribe su DNI y se traen sus datos.</div>`;
+}
 function buscarPacienteEn(pre, query){
   const box = document.getElementById(pre+'_resultados');
   if(!box) return;
@@ -4378,14 +5810,10 @@ function buscarPacienteEn(pre, query){
   if(!q){ box.innerHTML=''; box.style.display='none'; return; }
   const sel = document.getElementById(pre+'_paciente');
   const permitidos = sel ? [...sel.options].map(op=>op.value).filter(Boolean) : null;
-  const matches = DB.patients
-    .filter(p => (!permitidos || permitidos.includes(p.id)) && pacienteCoincide(p, q))
-    .slice(0, 8);
-  box.innerHTML = matches.length
-    ? matches.map(p=>`<div class="searchResultRow" onclick="elegirPacienteEn('${pre}','${p.id}')">
-        <b>${esc(p.name)}</b><br><span class="hint">DNI: ${esc(p.dni||'—')}${
-          p.isMinor && p.guardianName? ' · apoderado: '+esc(p.guardianName):''}</span></div>`).join('')
-    : `<div class="hint" style="padding:10px">Sin coincidencias.</div>`;
+  const r = pacientesParaBuscar(DB.patients.filter(p => !permitidos || permitidos.includes(p.id)), q);
+  box.innerHTML = r.lista.length
+    ? filasDePacientes(r, p => `elegirPacienteEn('${pre}','${p.id}')`)
+    : sinCoincidenciasDe(q);
   box.style.display = 'block';
 }
 
@@ -4407,7 +5835,7 @@ function pintarPacienteEn(pre){
   if(!sel || !buscar || !caja) return;
   const p = DB.patients.find(x=>x.id===sel.value);
   if(!p){
-    buscar.style.display = ''; sel.style.display = '';
+    buscar.style.display = ''; sel.style.display = 'none';
     caja.style.display = 'none'; caja.innerHTML = '';
     return;
   }
@@ -5012,6 +6440,40 @@ function deudaVencida(p){
 }
 
 let deudasDelServidor = {};   // {pacienteUid: {deuda, calculadoEn}}
+// Las citas que administración publicó como pagadas (db/47). A quien no
+// ve los pagos solo le llega esto: sí o no, verde o rojo, sin montos.
+let citasPagadasDelServidor = new Set();
+
+/* ¿Esta cita ya está pagada? Quien ve los pagos lo calcula con la misma
+   cuenta de la columna Cobro; quien no, lo lee de lo publicado. Una
+   consulta sin tarifa cuenta como pagada si tiene un pago amarrado. */
+function citaEstaPagada(a){
+  if(!a || a.status === 'Cancelada') return false;
+  if(!puedo('pagos.ver')) return citasPagadasDelServidor.has(a.id);
+  const c = estadoCobroDeCita(a);
+  return c.estado === 'paquete' || c.estado === 'pagada'
+      || (c.estado === 'sinTarifa' && pagosDeCita(a.id).length > 0);
+}
+function chipPagadaONo(a){
+  if(!a || a.status === 'Cancelada') return '<span class="chip neutral">—</span>';
+  return citaEstaPagada(a)
+    ? '<span class="chip ok" title="Administración ya registró el pago">✓ Pagada</span>'
+    : '<span class="chip alert" title="Administración todavía no registra el pago">✗ Sin pagar</span>';
+}
+/* El paciente, en verde o en rojo, para quien no ve los pagos: rojo si
+   debe algo, o si alguna cita hasta hoy —o la próxima— no está pagada. */
+function chipPagoDelPaciente(p){
+  const deuda = deudaParaAtender(p);
+  const hoy = todayISO();
+  const suyas = DB.appointments.filter(a => a.patientId === p.id && a.status !== 'Cancelada')
+    .sort((x,y)=>((x.date||'')+(x.time||'')).localeCompare((y.date||'')+(y.time||'')));
+  const proxima = suyas.find(a => (a.date||'') > hoy);
+  const mirar = suyas.filter(a => (a.date||'') <= hoy).concat(proxima ? [proxima] : []);
+  if(!mirar.length && !(deuda > 0)) return '<span class="chip neutral">Sin citas</span>';
+  return (deuda > 0 || mirar.some(a => !citaEstaPagada(a)))
+    ? '<span class="chip alert">✗ Sin pagar</span>'
+    : '<span class="chip ok">✓ Pagado</span>';
+}
 let deudasCalculadasEn = null;
 let temporizadorDeudas = null;
 
@@ -5034,16 +6496,18 @@ function actualizarDeudas(){
           id: p.id, deuda: deudaVencida(p),
           saldo: esAcompanante(p) ? 0 : patientBalance(p).saldo,
         })).filter(x => x.deuda > 0 || x.saldo > 0);
+        const citasPagadas = (DB.appointments||[]).filter(citaEstaPagada).map(a => a.id);
         await fetch(`${API_URL}?accion=publicar_deudas`, {
           method:'POST', credentials:'same-origin',
-          headers:{'Content-Type':'application/json'}, body: JSON.stringify({deudas}),
+          headers:{'Content-Type':'application/json'}, body: JSON.stringify({deudas, citasPagadas}),
         });
       } else {
         const j = await (await fetch(`${API_URL}?accion=deudas`, {credentials:'same-origin'})).json();
         if(j.ok){
           deudasDelServidor = j.deudas || {};
           deudasCalculadasEn = j.calculadoEn || null;
-          if(currentTab === 'citas' || currentTab === 'resumen') renderPanel();
+          citasPagadasDelServidor = new Set(j.citasPagadas || []);
+          if(['citas','resumen','pacientes'].includes(currentTab)) renderPanel();
         }
       }
     }catch(e){ /* sin servidor: la pantalla sigue, el candado está en la base */ }
@@ -5279,7 +6743,9 @@ function sesionesCompletadasDe(patientId, desde, hasta){
     && (!desde || a.date>=desde) && (!hasta || a.date<=hasta)
   );
 }
-function primeraAtencionDe(patientId){
+/* La primera sesión ATENDIDA. Otra función más abajo, con el nombre que
+   esta tenía, cuenta cualquier cita y la pisaba. */
+function primeraSesionAtendidaDe(patientId){
   const fechas = sesionesCompletadasDe(patientId).map(a=>a.date).sort();
   return fechas[0] || null;
 }
@@ -5303,7 +6769,7 @@ function computeNuevosContinuadores(desde, hasta){
   DB.patients.forEach(p=>{
     const enPeriodo = sesionesCompletadasDe(p.id, desde, hasta);
     if(enPeriodo.length===0) return;
-    const primera = primeraAtencionDe(p.id);
+    const primera = primeraSesionAtendidaDe(p.id);
     const esNuevo = !!primera && primera>=desde && primera<=hasta;
     filas.push({p, sesiones:enPeriodo.length, primera, tipo: esNuevo? 'Nuevo':'Continuador'});
   });
@@ -5695,8 +7161,24 @@ function irANuevaCita(){
 }
 function irANuevoPaciente(){
   currentTab = 'pacientes';
+  editingPatientId = null;
   renderTabs(); renderPanel();
-  setTimeout(()=>abrirFormularioEdicion('patientForm'), 60);
+  setTimeout(()=>{ fichaCompletaAlRegistrar = false; modoDelFormularioDePaciente(); abrirFormularioEdicion('patientForm'); }, 60);
+}
+
+/* Qué pide el formulario de paciente. Al registrar a alguien nuevo, lo
+   elemental y su cita de evaluación inicial, para todos: la ficha la
+   completa la psicóloga en la consulta. Al editar, la ficha entera —sin el
+   dinero para quien no ve los pagos—. */
+let fichaCompletaAlRegistrar = false;
+function modoDelFormularioDePaciente(){
+  const f = document.getElementById('patientForm');
+  if(!f) return;
+  const nuevo = !editingPatientId;
+  const basico = nuevo && !(fichaCompletaAlRegistrar && puedo('pagos.ver'));
+  f.classList.toggle('editando', !nuevo);
+  f.classList.toggle('basico', basico);
+  f.classList.toggle('sinDinero', basico || !puedo('pagos.ver'));
 }
 
 /* ============ EL INICIO DE LA PROFESIONAL ============
@@ -5709,6 +7191,91 @@ function irANuevoPaciente(){
 function soyProfesionalDeAtencion(){
   return !!usuarioDelPanel && !puedo('ver.todo')
       && (usuarioDelPanel.roles || []).includes('profesional');
+}
+
+/* ===== Mis números por consultorio =====
+   La psicóloga que atiende en MAGUSA y en otro consultorio quiere ver cómo
+   se reparte su trabajo: cuántas atenciones, cuántos pacientes y cuántas
+   horas en cada sitio. De MAGUSA no ve montos (son del centro): ve cuántas
+   están pagadas y cuántas no. De afuera sí ve lo que le pagaron, porque es
+   plata suya y la anotó ella. Solo sale si tiene al menos un consultorio
+   además de MAGUSA: con uno solo, el cuadro repetiría el resumen. */
+let periodoEstConsultorio = 'mes';
+function rangoEstConsultorio(){
+  const h = new Date(); const a = h.getFullYear(), m = h.getMonth();
+  const iso = (y, mm, d) => fechaLocalISO(new Date(y, mm, d));
+  if(periodoEstConsultorio === 'mesPasado') return {desde: iso(a, m-1, 1), hasta: iso(a, m, 0), rotulo: 'el mes pasado'};
+  if(periodoEstConsultorio === 'anio') return {desde: `${a}-01-01`, hasta: `${a}-12-31`, rotulo: `en ${a}`};
+  return {desde: iso(a, m, 1), hasta: iso(a, m+1, 0), rotulo: 'este mes'};
+}
+function estadisticaPorConsultorio(){
+  const externas = typeof misExternas === 'function' ? misExternas() : [];
+  const nombres = [...new Set(externas.map(x => x.consultorio || CONSULTORIO_EXTERNO_POR_DEFECTO))];
+  if(!nombres.length) return '';
+  const {desde, hasta, rotulo} = rangoEstConsultorio();
+  const hoy = todayISO();
+  const enRango = d => (d || '') >= desde && (d || '') <= hasta;
+  const minSesion = Number((DB.centerInfo || {}).sessionMinutes || 60);
+
+  const magusa = (DB.appointments || []).filter(a => !a.ajena && enRango(a.date));
+  const vivasM = magusa.filter(a => a.status !== 'Cancelada');
+  const hechasM = vivasM.filter(a => a.status === 'Completada');
+  const filas = [{
+    nombre: 'MAGUSA',
+    atendidas: hechasM.length,
+    porVenir: vivasM.filter(a => (a.date || '') >= hoy && !['Completada','No asistió'].includes(a.status)).length,
+    noVino: magusa.filter(a => a.status === 'No asistió' || a.status === 'Cancelada').length,
+    pacientes: new Set(hechasM.map(a => a.patientId)).size,
+    horas: hechasM.length * minSesion / 60,
+    pago: (()=>{ const pag = hechasM.filter(citaEstaPagada).length;
+      return `<span class="chip ok">✓ ${pag} pagadas</span> <span class="chip alert">✗ ${hechasM.length - pag} sin pagar</span>`; })(),
+  }];
+  nombres.forEach(n => {
+    const suyas = externas.filter(x => (x.consultorio || CONSULTORIO_EXTERNO_POR_DEFECTO) === n && enRango(x.date));
+    const vivas = suyas.filter(x => x.status !== 'Cancelada');
+    // Afuera se marca «Atendida» a mano y a veces se olvida: lo que ya
+    // pasó y no se canceló también cuenta como atendido.
+    const hechas = vivas.filter(x => x.status === 'Atendida' || (x.date || '') < hoy);
+    const cobrado = vivas.reduce((s, x) => s + (Number(x.montoPagado) || 0), 0);
+    const sinPago = hechas.filter(x => !(Number(x.montoPagado) > 0)).length;
+    filas.push({
+      nombre: nombreCortoDeConsultorio(n),
+      atendidas: hechas.length,
+      porVenir: vivas.length - hechas.length,
+      noVino: suyas.length - vivas.length,
+      pacientes: new Set(hechas.map(x => x.documento || x.nombre)).size,
+      horas: hechas.reduce((s, x) => s + durExterna(x), 0) / 60,
+      pago: `<b>${fmtMoney(cobrado)}</b> recibidos${sinPago ? ` · <span class="chip alert">${sinPago} sin pago anotado</span>` : ''}`,
+    });
+  });
+  const total = filas.reduce((s, f) => s + f.atendidas, 0);
+  const horas = h => (Math.round(h * 10) / 10).toLocaleString('es-PE');
+  return `<div class="card" style="margin-top:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h3 style="margin:0">Mis números por consultorio</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${[['mes','Este mes'],['mesPasado','Mes pasado'],['anio','Este año']].map(([k,t]) =>
+          `<button class="btn small ${periodoEstConsultorio===k?'':'secondary'}" onclick="periodoEstConsultorio='${k}'; renderPanel();">${t}</button>`).join('')}
+      </div>
+    </div>
+    <p class="hint" style="margin:6px 0 8px">Lo que atendiste ${rotulo}, en cada sitio.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Consultorio</th><th>Atendidas</th><th>Parte</th><th>Pacientes</th><th>Horas</th><th>Por venir</th><th>Canceladas / no vino</th><th>Pago</th></tr>
+      ${filas.map(f => `<tr>
+        <td><b>${esc(f.nombre)}</b></td>
+        <td>${f.atendidas}</td>
+        <td>${total ? Math.round(f.atendidas * 100 / total) + '%' : '—'}
+          <div class="barwrap" style="min-width:60px"><div class="bar" style="width:${total ? Math.round(f.atendidas*100/total) : 0}%"></div></div></td>
+        <td>${f.pacientes}</td>
+        <td>${horas(f.horas)}</td>
+        <td>${f.porVenir}</td>
+        <td>${f.noVino}</td>
+        <td style="white-space:nowrap">${f.pago}</td></tr>`).join('')}
+      <tr style="font-weight:600"><td>Total</td><td>${total}</td><td></td>
+        <td></td><td>${horas(filas.reduce((s,f)=>s+f.horas,0))}</td>
+        <td>${filas.reduce((s,f)=>s+f.porVenir,0)}</td><td>${filas.reduce((s,f)=>s+f.noVino,0)}</td><td></td></tr>
+    </table></div>
+  </div>`;
 }
 
 function viewInicioProfesional(){
@@ -5751,7 +7318,17 @@ function viewInicioProfesional(){
           a.modality === 'Virtual' && a.meetingLink ? ` · <a href="${esc(a.meetingLink)}" target="_blank" rel="noopener">abrir enlace</a>` : ''}</span></div>
       <div style="text-align:right">${statusChip(a.status)}${chipDeDeuda(p, a)}</div>
     </li>`;
-  }).join('');
+  }).join('') + (typeof misExternas === 'function' ? misExternas() : [])
+    // Lo de hoy en el otro consultorio, en la misma lista: el día es uno.
+    .filter(x => x.date === hoy && x.status !== 'Cancelada')
+    .sort((a, b) => String(a.time).localeCompare(String(b.time)))
+    .map(x => `<li style="display:flex;justify-content:space-between;gap:10px;align-items:center;
+                       padding:10px 0;border-bottom:1px solid var(--border-soft)">
+      <div><b style="font-size:15px">${esc(x.time)}</b>
+        <span style="margin-left:8px">${esc(x.nombre)}</span>
+        <span class="sub">en ${esc(nombreCortoDeConsultorio(x.consultorio))}</span></div>
+      <div style="text-align:right"><span class="chip" style="background:color-mix(in srgb,#B490C0 22%,var(--surface))">Otro consultorio</span></div>
+    </li>`).join('');
 
   return `
     <div class="portada">
@@ -5765,6 +7342,7 @@ function viewInicioProfesional(){
       <div class="acciones">
         ${puedo('citas.editar') ? '<button class="btn" onclick="irANuevaCita()">+ Nueva cita</button>' : ''}
         ${puedo('pacientes.editar') ? '<button class="btn" onclick="irANuevoPaciente()">+ Nuevo paciente</button>' : ''}
+        ${puedoUsarOtroConsultorio() ? `<button class="btn" onclick="pasarAOtroConsultorio()">+ Atención en ${esc(nombreCortoDeConsultorio(ultimoConsultorioExterno()))}</button>` : ''}
         <button class="btn" onclick="currentTab='miFicha'; renderTabs(); renderPanel();">Mi ficha y horario</button>
       </div>
     </div>
@@ -5796,7 +7374,8 @@ function viewInicioProfesional(){
                    style="${x.urge ? 'color:var(--alert);font-weight:600' : ''}"><b>${x.n}</b> ${x.texto}</a></li>`).join('')}</ul>`
           : '<p class="hint" style="color:var(--ok)">Todo en orden. Nada pendiente.</p>'}
       </div>
-    </div>`;
+    </div>
+    ${estadisticaPorConsultorio()}`;
 }
 
 function viewResumen(){
@@ -5948,6 +7527,8 @@ function viewResumen(){
       <div class="kpi ${margen>=0?'ok':'alert'}"><div class="num">${fmtMoney(margen)}</div><div class="label">Margen del mes (lo que queda al centro)</div></div>`}
     </div>
 
+    ${estadisticasEnResumen()}
+
     <div class="row">
       <div class="col card">
         <h3 style="margin-top:0">Tu agenda de hoy</h3>
@@ -6073,10 +7654,10 @@ function viewPacientes(){
           : ''}
         ${(p.paquetesHistorial||[]).length? `<span class="sub">Paquetes anteriores: ${p.paquetesHistorial.length}</span>`:''}`}
       </td>
-      <td style="white-space:nowrap"><span class="chip ${payChip}">${payStatus}</span>${
+      <td style="white-space:nowrap">${!puedo('pagos.ver') ? chipPagoDelPaciente(p) : `<span class="chip ${payChip}">${payStatus}</span>${
         bal.compartido && bal.titular
           ? `<span class="sub">Lo paga ${esc(bal.titular.name)}</span>`
-          : (bal.totalPrice>0?`<span class="sub">Saldo: ${fmtMoney(bal.saldo)}</span>`:'')}</td>
+          : (bal.totalPrice>0?`<span class="sub">Saldo: ${fmtMoney(bal.saldo)}</span>`:'')}`}</td>
       <td>${p.reportStatus==='Pendiente'? '<span class="chip alert">Pendiente</span>' : (p.reportStatus==='Entregado'? '<span class="chip ok">Entregado</span>' : '<span class="chip neutral">No aplica</span>')}</td>
       <td style="white-space:nowrap">${(()=>{
         const n = ultimaNovedad(p);
@@ -6105,6 +7686,14 @@ function viewPacientes(){
           title="Nuevo paquete: ya usó todas sus sesiones" aria-label="Nuevo paquete">🔄</button>` : ''}
         ${puedo('pagos.registrar') ? `<button class="ibtn" onclick="irACobrarPaciente('${p.id}')"
           title="Cobrar" aria-label="Cobrar">💰</button>` : ''}
+        ${(()=>{
+          if(!puedoUsarPlanes() || esAcompanante(p)) return '';
+          const pl = planPendienteDe(p.id);
+          if(pl) return `<button class="ibtn aviso" onclick="irAPlanes('${esc(pl.codigo)}')"
+            title="Plan ${esc(pl.codigo)} esperando activación" aria-label="Plan por activar">⏳</button>`;
+          return puedoActivarPlanes() ? '' : `<button class="ibtn" onclick="abrirSugerirPlan('${p.id}')"
+            title="Sugerir un plan a administración" aria-label="Sugerir plan">📝</button>`;
+        })()}
         <button class="ibtn" onclick="editPatient('${p.id}')" title="Editar la ficha" aria-label="Editar">✏️</button>
         <button class="ibtn" onclick="toggleActive('patients','${p.id}')"
           title="${p.active === false ? 'Habilitar: vuelve a la lista' : 'Inhabilitar: sale de la lista, sin borrar nada'}"
@@ -6170,7 +7759,13 @@ function viewPacientes(){
     ${cajaDeBusqueda('pacientes', 'pacientesBuscar',
        '🔍 Filtrar la lista por nombre, DNI, teléfono o apoderado…')}
     ${barraDeFiltrosDePacientes()}
-    <div class="formpanel" id="patientForm">
+    <div class="formpanel sinDinero basico" id="patientForm">
+      <div class="soloBasico" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <p class="hint" style="margin:0;flex:1;min-width:240px"><b>Paciente nuevo:</b> solo los datos para ubicarlo y su cita de evaluación inicial.
+          En esa consulta la psicóloga completa la ficha y la historia clínica, y sugiere el plan; el paquete y el cobro se activan después.</p>
+        ${puedo('pagos.ver') ? `<button type="button" class="btn small secondary" onclick="fichaCompletaAlRegistrar=true; modoDelFormularioDePaciente()"
+          title="Para cargar a alguien que ya se atendió: con su consulta completada, el cobro y el paquete">Ficha completa</button>` : ''}
+      </div>
       <div class="formgrid">
         <div class="field" style="grid-column:1/-1"><label>Nombre del paciente</label><input id="pf_name"></div>
         <div class="field"><label>DNI del paciente</label>
@@ -6179,22 +7774,22 @@ function viewPacientes(){
             <button type="button" class="btn small secondary" onclick="buscarPorDNI('pf_dni','pf_name',this,{phone:'pf_phone',email:'pf_email'})">🔍 Buscar</button>
           </div>
         </div>
-        <div class="field"><label>Sexo</label>
+        <div class="field soloFicha"><label>Sexo</label>
           <select id="pf_sex">
             <option value="">— sin especificar —</option>
             <option>Femenino</option><option>Masculino</option><option>Otro</option>
           </select>
         </div>
         <div class="field"><label>Teléfono del paciente</label><input id="pf_phone"></div>
-        <div class="field"><label>Correo del paciente</label><input type="email" id="pf_email"></div>
-        <div class="field"><label>Tipo de servicio</label>
+        <div class="field soloFicha"><label>Correo del paciente</label><input type="email" id="pf_email"></div>
+        <div class="field soloFicha"><label>Tipo de servicio</label>
           <select id="pf_type" onchange="toggleMinorAndCompanionFields()">${TIPOS_SERVICIO_PACIENTE.map(t=>`<option>${t}</option>`).join('')}</select>
           <p class="hint" style="margin-top:3px">Charlas, talleres, programas con colegios o empresas se registran en la pestaña <b>Talleres y charlas</b>, no aquí.</p>
         </div>
         <div class="field"><label>Modalidad</label>
           <select id="pf_modality" onchange="toggleModalityDefaultFields()"><option>Presencial</option><option>Virtual</option><option>Domicilio</option><option>Colegio</option></select>
         </div>
-        <div class="field"><label>¿Desde dónde se atiende?</label>
+        <div class="field soloFicha"><label>¿Desde dónde se atiende?</label>
           <select id="pf_zona">
             ${ZONAS_HORARIAS.map(z=>`<option value="${z.z}">${esc(z.etiqueta)}</option>`).join('')}
           </select>
@@ -6202,18 +7797,24 @@ function viewPacientes(){
             al agendar se verá a qué hora le toca <b>en su reloj</b>.</p>
         </div>
         <div class="field"><label>Profesional asignado</label>
-          <select id="pf_prof"><option value="">— sin asignar —</option>${DB.professionals.filter(pr=>pr.active!==false || (editingPatientId && (DB.patients.find(p=>p.id===editingPatientId)||{}).professionalId===pr.id)).map(pr=>`<option value="${pr.id}">${pr.name}</option>`).join('')}</select>
+          <select id="pf_prof">${soyProfesionalDeAtencion() ? '' : '<option value="">— sin asignar —</option>'}${profesionalesQuePuedoElegir().filter(pr=>pr.active!==false || (editingPatientId && (DB.patients.find(p=>p.id===editingPatientId)||{}).professionalId===pr.id)).map(pr=>`<option value="${pr.id}">${pr.name}</option>`).join('')}</select>
         </div>
         <div style="grid-column:1/-1" id="pf_consultaBloque">
           <div style="border:2px solid var(--accent);border-radius:10px;padding:12px 14px;margin:6px 0 2px">
-            <b style="font-size:15px">1️⃣ La consulta (primera atención)</b>
-            <p class="hint" style="margin:4px 0 10px">Es lo primero que ocurre: se atiende, se cobra la consulta y recién después el paciente decide si toma un paquete. Deja la fecha vacía si todavía no lo has atendido.</p>
+            <b style="font-size:15px" class="soloCobro">1️⃣ La consulta (primera atención)</b>
+            <b style="font-size:15px" class="soloSinDinero">📅 Su cita de evaluación inicial</b>
+            <p class="hint soloSinDinero soloFicha" style="margin:4px 0 10px">Solo la cita: fecha, hora y dónde. Queda <b>agendada</b>; cuando lo atiendas la marcas como Completada y ahí sugieres el plan. El cobro y el paquete los ve administración. Deja la fecha vacía si todavía no tiene cita.</p>
+            <p class="hint soloCobro" style="margin:4px 0 10px">Es lo primero que ocurre: se atiende, se cobra la consulta y recién después el paciente decide si toma un paquete. Deja la fecha vacía si todavía no lo has atendido.</p>
             <div class="formgrid">
               <div class="field"><label>Fecha de la consulta</label>
                 <input type="date" id="pf_firstDate" value="${todayISO()}">
-                <p class="hint" style="margin-top:3px">Puede ser de días atrás.</p>
+                <p class="hint soloFicha" style="margin-top:3px">Puede ser de días atrás.</p>
+                <p class="hint soloBasico" style="margin-top:3px">Queda <b>agendada</b>. Vacía si todavía no tiene fecha.</p>
               </div>
               <div class="field"><label>Hora</label><input type="time" id="pf_firstTime" value="09:00"></div>
+              <div class="field"><label>¿Viene referido? (opcional)</label>
+                <input id="pf_referido" list="dl_referidos" maxlength="150" autocomplete="off"
+                       placeholder="Ej: Colegio del convenio, otro paciente…">${datalistDeReferidos()}</div>
               <div class="field" id="pf_consultaRoomWrap"><label>Consultorio</label>
                 <select id="pf_consultaRoom">
                   <option value="">— elegir —</option>
@@ -6226,21 +7827,21 @@ function viewPacientes(){
                 <input type="text" id="pf_consultaEnlace" placeholder="Genéralo aquí o pega uno de Zoom / Meet">
                 ${botonesDeEnlace('pf_consultaEnlace', "()=>(document.getElementById('pf_name')||{}).value")}
               </div>
-              <div class="field"><label>Monto de la consulta (S/)</label>
+              <div class="field soloCobro"><label>Monto de la consulta (S/)</label>
                 <input type="number" id="pf_consultaMonto" value="50" min="0">
               </div>
-              <div class="field"><label>¿Ya pagó la consulta?</label>
+              <div class="field soloCobro"><label>¿Ya pagó la consulta?</label>
                 <select id="pf_consultaPagada">
                   <option value="true">Sí — registrar el pago</option>
                   <option value="false">Todavía no</option>
                 </select>
               </div>
             </div>
-            <p class="hint" style="margin:6px 0 0">La consulta queda registrada como cita <b>Completada</b> y cuenta como su primera sesión. Si marcas que ya pagó, el cobro se registra solo en <b>Pagos</b>.</p>
+            <p class="hint soloCobro" style="margin:6px 0 0">La consulta queda registrada como cita <b>Completada</b> y cuenta como su primera sesión. Si marcas que ya pagó, el cobro se registra solo en <b>Pagos</b>.</p>
           </div>
-          <p class="hint" style="margin:10px 0 2px"><b>2️⃣ Después de la consulta</b> — si toma paquete, configúralo aquí abajo.</p>
+          <p class="hint soloCobro" style="margin:10px 0 2px"><b>2️⃣ Después de la consulta</b> — si toma paquete, configúralo aquí abajo.</p>
         </div>
-        <div class="field" id="pf_contratacionWrap"><label>Contratación (después de la consulta)</label>
+        <div class="field soloCobro" id="pf_contratacionWrap"><label>Contratación (después de la consulta)</label>
           <select id="pf_billingType" onchange="toggleBillingType()">
             <option value="Paquete">Paquete (varias sesiones)</option>
             <option value="Individual">Individual (se agenda sesión por sesión)</option>
@@ -6248,19 +7849,19 @@ function viewPacientes(){
           </select>
           <p class="hint" style="margin-top:3px">Lo que toma <b>después</b> de la consulta. Si todavía no decide, déjalo en "Individual".</p>
         </div>
-        <div class="field" id="pf_titularWrap" style="display:none">
+        <div class="field soloCobro" id="pf_titularWrap" style="display:none">
           <label>¿De quién es el paquete?</label>
           <select id="pf_packageHolder" onchange="updateResumenCobro()"></select>
           <p class="hint" style="margin-top:3px" id="pf_titularHint"></p>
         </div>
-        <div class="field"><label>Tarifa</label>
+        <div class="field soloCobro"><label>Tarifa</label>
           <select id="pf_service" onchange="applyTarifaAlPaciente()">
             <option value="">— elegir del catálogo de Tarifas —</option>
             ${tarifasDeAmbito('paciente').map(s=>`<option value="${s.id}">${s.name} · ${s.price}</option>`).join('')}
           </select>
           <p class="hint" style="margin-top:3px" id="pf_serviceHint">Solo tarifas de paciente. Las de talleres y las internas están en <b>Tarifas</b>.</p>
         </div>
-        <div class="field" id="pf_conceptoWrap"><label>¿De qué es el paquete?</label>
+        <div class="field soloCobro" id="pf_conceptoWrap"><label>¿De qué es el paquete?</label>
           <input id="pf_paqConcepto" list="pf_conceptosUsados" autocomplete="off"
                  placeholder="Ej: Terapia, Evaluación, Terapia de lenguaje">
           <datalist id="pf_conceptosUsados">
@@ -6269,24 +7870,24 @@ function viewPacientes(){
           <p class="hint" style="margin-top:3px">Un paciente puede tomar varios a lo largo
             del tiempo. Esto es lo que después distingue uno de otro en su historial.</p>
         </div>
-        <div class="field" id="pf_totalWrap"><label>Sesiones del paquete</label>
+        <div class="field soloCobro" id="pf_totalWrap"><label>Sesiones del paquete</label>
           <input type="number" id="pf_total" value="4" oninput="recalcularDesde('sesiones')"></div>
-        <div class="field" id="pf_paqPrecioWrap"><label>Precio del paquete completo (S/)</label>
+        <div class="field soloCobro" id="pf_paqPrecioWrap"><label>Precio del paquete completo (S/)</label>
           <input type="number" id="pf_paqPrecio" step="0.01" placeholder="Ej: 290"
                  oninput="recalcularDesde('paquete')">
           <p class="hint" style="margin-top:3px">Lo que se pactó por todo el paquete. Es el
             número que manda: si pones 290 por 6 sesiones, debe 290 — no 289.98 ni 290.40.</p>
         </div>
-        <div class="field"><label>Precio por sesión (S/)</label>
+        <div class="field soloCobro"><label>Precio por sesión (S/)</label>
           <input type="number" id="pf_price" step="0.01" placeholder="Ej: 40"
                  oninput="recalcularDesde('sesion')">
           <p class="hint" style="margin-top:3px" id="pf_cobroHint"></p>
         </div>
-        <div class="field"><label>Informe / evaluación</label>
+        <div class="field soloAlEditar"><label>Informe / evaluación</label>
           <select id="pf_report" onchange="toggleReportDue()"><option value="No aplica">No aplica</option><option value="Pendiente">Pendiente por presentar</option></select>
           <p class="hint" style="margin-top:3px">Cuando lo entregues, márcalo en la pestaña <b>Informes</b>.</p>
         </div>
-        <div class="field" id="pf_reportDueWrap"><label>Fecha límite del informe</label><input type="date" id="pf_reportDue">
+        <div class="field soloAlEditar" id="pf_reportDueWrap"><label>Fecha límite del informe</label><input type="date" id="pf_reportDue">
           <p class="hint" style="margin-top:3px" id="pf_reportDueHint"></p>
         </div>
         <div class="field"><label>Fecha de nacimiento</label><input type="date" id="pf_birthday">
@@ -6296,7 +7897,7 @@ function viewPacientes(){
           <select id="pf_isMinor" onchange="toggleMinorAndCompanionFields()"><option value="false">No</option><option value="true">Sí</option></select>
         </div>
       </div>
-      <div class="field" id="pf_usedWrap" style="display:none;margin-top:8px;max-width:260px">
+      <div class="field soloCobro" id="pf_usedWrap" style="display:none;margin-top:8px;max-width:260px">
         <label>Sesiones ya usadas (automático)</label>
         <input type="number" id="pf_used" value="0" disabled style="background:#eee">
         <p class="hint">Este número sube solo cuando marcas una cita como "Completada" — no hace falta tocarlo aquí.</p>
@@ -6353,8 +7954,8 @@ function viewPacientes(){
         <div id="pf_companionsList" style="margin-top:8px"></div>
         <p class="hint">Solo una persona paga y aparece en Pagos; aquí registras a los demás con su propio contacto, para poder avisarles también.</p>
       </div>
-      <div class="field" style="grid-column:1/-1;margin-top:8px"><label>Notas</label><textarea id="pf_notes" rows="2"></textarea></div>
-      <div id="pf_paquetes" style="grid-column:1/-1"></div>
+      <div class="field" style="grid-column:1/-1;margin-top:8px"><label><span class="soloFicha">Notas</span><span class="soloBasico">¿Por qué consulta? (opcional, en pocas palabras)</span></label><textarea id="pf_notes" rows="2"></textarea></div>
+      <div id="pf_paquetes" class="soloCobro" style="grid-column:1/-1"></div>
       <button class="btn" onclick="savePatient()">Guardar paciente</button>
       <button class="btn secondary" onclick="toggleForm('patientForm')">Cancelar</button>
     </div>
@@ -6487,7 +8088,11 @@ function toggleMinorAndCompanionFields(){
 }
 function toggleModalityDefaultFields(){
   const modality = document.getElementById('pf_modality').value;
-  document.getElementById('pf_meetingDefaultWrap').style.display = modality==='Virtual'? 'block':'none';
+  // Al registrar, el enlace se pide una sola vez —en su primera cita— y
+  // ese mismo queda como su enlace habitual: dos campos iguales uno debajo
+  // del otro solo hacían dudar cuál llenar. Al editar sí aparece el habitual.
+  document.getElementById('pf_meetingDefaultWrap').style.display =
+    (modality==='Virtual' && editingPatientId) ? 'block' : 'none';
   document.getElementById('pf_addressDefaultWrap').style.display = modality==='Domicilio'? 'grid':'none';
   toggleConsultaLugar();
 }
@@ -7010,6 +8615,7 @@ function editPatient(id){
   }
   editingPatientId = id;
   abrirFormularioEdicion('patientForm');
+  modoDelFormularioDePaciente();
   document.getElementById('pf_name').value = p.name||'';
   document.getElementById('pf_dni').value = p.dni||'';
   document.getElementById('pf_phone').value = p.phone||'';
@@ -7194,6 +8800,21 @@ async function savePatient(){
     // A quién se avisa y a quién no: se conserva al editar la ficha.
     notifyOverrides: editingPatientId? ((DB.patients.find(x=>x.id===editingPatientId)||{}).notifyOverrides || {}) : {},
   };
+  // Quien no ve los pagos no elige cobro ni paquete: el paciente nuevo
+  // entra «sesión por sesión» y sin precio, hasta que administración active
+  // el plan que se le sugiera. Al editar, los campos escondidos conservan
+  // lo que ya tenía (y el servidor tampoco se los deja cambiar).
+  // El enlace de su primera cita es también su enlace habitual (ver
+  // toggleModalityDefaultFields): al registrar, el habitual no se muestra.
+  if(!editingPatientId && data.modality==='Virtual' && !data.defaultMeetingLink){
+    data.defaultMeetingLink = ((document.getElementById('pf_consultaEnlace')||{}).value || '').trim();
+  }
+  const formP = document.getElementById('patientForm');
+  const sinDinero = !puedo('pagos.ver') || !!(formP && formP.classList.contains('sinDinero'));
+  if(sinDinero && !editingPatientId){
+    Object.assign(data, {billingType:'Individual', packageHolderId:'', packageTotal:0,
+      packagePrice:0, packageConcepto:'', pricePerSession:0, serviceId:''});
+  }
   const wasCompleteBefore = editingPatientId? (()=>{ const old=DB.patients.find(x=>x.id===editingPatientId); return old && old.packageTotal>0 && old.sessionsUsed>=old.packageTotal; })() : false;
   if(editingPatientId){
     DB.patients = DB.patients.map(p=>p.id===editingPatientId? data : p);
@@ -7224,16 +8845,19 @@ async function savePatient(){
         room: data.modality==='Presencial'
           ? ((document.getElementById('pf_consultaRoom')||{}).value || '')
           : '',
-        status: 'Completada',
+        // Quien registra solo la cita la deja agendada: se cierra al
+        // atenderla, y ahí se ofrece sugerir el plan.
+        status: sinDinero ? 'Programada' : 'Completada',
         meetingLink: data.modality==='Virtual'
           ? (((document.getElementById('pf_consultaEnlace')||{}).value || '').trim() || data.defaultMeetingLink || '')
           : '',
         address: data.modality==='Domicilio'? (data.defaultAddress||'') : '',
         reference: data.modality==='Domicilio'? (data.defaultReference||'') : '',
         reminderSent: false,
-        countedSession: true,
+        countedSession: !sinDinero,
         // La primera cita del paciente es, por definición, su consulta.
         tipoSesion: 'Consulta',
+        referidoPor: ((document.getElementById('pf_referido')||{}).value || '').trim(),
       };
       DB.appointments.push(primeraCita);
       data.sessionsUsed = sesionesAtendidas(data);
@@ -7244,7 +8868,7 @@ async function savePatient(){
       // decidir si toma paquete. Se registra aquí para no tener que ir a Pagos
       // a buscarlo de nuevo.
       const montoCons = Number((document.getElementById('pf_consultaMonto')||{}).value)||0;
-      const yaPago = (document.getElementById('pf_consultaPagada')||{}).value === 'true';
+      const yaPago = !sinDinero && (document.getElementById('pf_consultaPagada')||{}).value === 'true';
       if(yaPago && montoCons>0){
         DB.payments.push({
           id: uid(),
@@ -7253,6 +8877,9 @@ async function savePatient(){
           time: (document.getElementById('pf_firstTime')||{}).value || '',
           amount: montoCons,
           concept: 'Consulta (primera atención)',
+          // Amarrado a su cita: sin esto, una consulta sin tarifa salía
+          // «sin pagar» aunque se hubiera cobrado.
+          citaId: primeraCita.id,
           method: 'Efectivo',
           paymentType: 'sesion_completa',
         });
@@ -7267,14 +8894,20 @@ async function savePatient(){
     }
   }
 
-  await setColl('patients', DB.patients);
+  const okPaciente = await setColl('patients', DB.patients);
   toggleForm('patientForm');
   renderPanel();
 
   if(!esNuevoRegistro) return;
+  // Se vino a registrarlo desde una cita a medio escribir: se vuelve a ella.
+  if(citaEnEspera && okPaciente){
+    volverACitaEnEspera(data.id); return;
+  }
 
   let cita = primeraCita
-    ? `\n• Consulta del ${primeraCita.date} registrada como primera sesión.`
+    ? (sinDinero
+        ? `\n• Primera cita agendada: ${primeraCita.date} a las ${primeraCita.time}.`
+        : `\n• Consulta del ${primeraCita.date} registrada como primera sesión.`)
     : '';
   if(pagoConsultaRegistrado>0){
     cita += `\n• Cobro de la consulta: ${fmtMoney(pagoConsultaRegistrado)} registrado en Pagos.`;
@@ -8740,7 +10373,21 @@ async function confirmarNuevoPaquete(id){
   const precio   = Number(v('np_precio')) || 0;
   const desde    = v('np_desde') || todayISO();
   if(sesiones < 1) return decir('Pon cuántas sesiones tiene el paquete nuevo.');
+  const ok = await cerrarYAbrirPaquete(id, {sesiones, precio, desde, concepto: v('np_concepto').trim()});
+  if(ok) document.getElementById('accesoModal').classList.remove('open');
+  showToast(ok
+    ? `Paquete nuevo: ${sesionesDeTexto(sesiones)} de ${p.packageConcepto||'terapia'}.`
+    : 'No se pudo guardar, reintentando…', ok);
+  seguirAgendandoA(id);
+}
 
+/* El paso de verdad de abrir un paquete nuevo: el actual va al historial
+   y el contador vuelve a cero, para el titular y para quienes lo
+   comparten. Lo usan «Nuevo paquete» y la activación de un plan sugerido:
+   un solo camino, para que los dos no terminen haciendo cosas distintas. */
+async function cerrarYAbrirPaquete(id, {sesiones, precio, desde, concepto}){
+  const p = DB.patients.find(x=>x.id===id);
+  if(!p) return false;
   const paq = paqueteDe(p);
   const acompanantes = acompanantesDe(id);
   const cerrado = {
@@ -8757,7 +10404,7 @@ async function confirmarNuevoPaquete(id){
   p.packageTotal = sesiones;
   p.packagePrice = precio;
   p.pricePerSession = sesiones>0 ? redondear(precio/sesiones) : 0;
-  p.packageConcepto = v('np_concepto').trim();
+  p.packageConcepto = String(concepto||'').trim();
   p.sessionsUsed = 0;
   p.packageStartDate = desde;
   // El paquete es uno solo: si se cierra, se cierra para todos sus
@@ -8777,12 +10424,10 @@ async function confirmarNuevoPaquete(id){
   const tocados = new Set([id, ...acompanantes.map(a=>a.id)]);
   DB.patients = DB.patients.map(x=> tocados.has(x.id)
     ? (x.id===id ? p : acompanantes.find(a=>a.id===x.id)) : x);
-  const ok = await setColl('patients', DB.patients);
-  if(ok) document.getElementById('accesoModal').classList.remove('open');
-  showToast(ok
-    ? `Paquete nuevo: ${sesionesDeTexto(sesiones)} de ${p.packageConcepto||'terapia'}.`
-    : 'No se pudo guardar, reintentando…', ok);
+  return await setColl('patients', DB.patients);
+}
 
+function seguirAgendandoA(id){
   // El paquete se suele abrir desde la agenda, en el momento en que uno
   // se da cuenta de que al paciente ya no le quedan sesiones. Repintar
   // la pantalla ahí borraría la cita a medio agendar, así que se deja
@@ -9179,17 +10824,20 @@ function filaDeCita(a, grupo){
         <span class="hint">con ${participantesDeCita(a).map(id=>esc(findName(DB.patients,id))).join(', ')}</span>
         <span class="sub">${participantesDeCita(a).every(id=>mismoPaquete(id, a.patientId))
           ? 'Mismo paquete: descuenta 1 sola sesión'
-          : 'A cada uno le descuenta de su propia cuenta'}</span>` : ''}</td>
+          : 'A cada uno le descuenta de su propia cuenta'}</span>` : ''}${
+      a.referidoPor? `<br><span class="chip neutral" title="Quién lo refirió">↪ ${esc(a.referidoPor)}</span>` : ''}${
+      a.observacion? `<br><span class="sub" title="${esc(a.observacion)}">📝 ${esc(a.observacion.length > 70 ? a.observacion.slice(0, 70) + '…' : a.observacion)}</span>` : ''}</td>
     <td>${nombreCortoProfesional(professional)}${chipDeSesion(a)}</td>
     <td>${a.modality}${a.modality==='Presencial'&&a.room? `<br><span class="hint">🏠 ${a.room}</span>`:''}${a.modality==='Virtual'&&a.room? `<br><span class="sub" style="color:var(--alert)">Dice virtual pero tiene ${a.room}. Al profesional se le paga distinto según cuál sea.</span>`:''}${a.modality==='Virtual'? (a.meetingLink? `<br><a href="${a.meetingLink}" target="_blank" rel="noopener" class="hint">🔗 Enlace</a>` : `<br><button class="btn small secondary" onclick="editMeetingLink('${a.id}')">+ Enlace</button>`):''}${a.modality==='Domicilio'? (a.address? `<br><span class="hint">📍 ${a.address}${a.reference?` (${a.reference})`:''}</span>` : `<br><button class="btn small secondary" onclick="editAppt('${a.id}')">+ Dirección</button>`):''}</td>
     <td>${statusChip(a.status)}</td>
     <td style="white-space:nowrap">
+      ${!puedo('pagos.ver') ? chipPagadaONo(a) : `
       <span class="chip ${cobro.chip}">${cobro.etiqueta}</span>
       ${chipDePaqueteDeSesion(a)}
       ${cobro.saldo>0? `<br><button class="btn small" style="margin-top:4px" onclick="cobrarCita('${a.id}')">
           💰 ${cobro.pagado>0? 'Cobrar el saldo' : 'Registrar pago'}</button>`
         : (cobro.estado==='pagada'
-            ? `<span class="sub">${fmtMoney(cobro.pagado)} cobrados</span>` : '')}
+            ? `<span class="sub">${fmtMoney(cobro.pagado)} cobrados</span>` : '')}`}
     </td>
     <td style="white-space:nowrap">
       <button class="btn small ${a.reminderSent?'secondary':''}" onclick="abrirRecordatorio('${a.id}')">
@@ -9281,7 +10929,9 @@ function textoDelRol(profId, periodo){
 
 const ESTADOS_PENDIENTES = ['Programada', 'Confirmada', 'Reprogramada'];
 
-function citasPorAtender(profId, desde, hasta){
+/* Las del PROFESIONAL. Se llamaba igual que la del paciente (más abajo) y
+   esa la pisaba: el mensaje «tus pacientes por atender» salía siempre vacío. */
+function citasPorAtenderDelProfesional(profId, desde, hasta){
   return citasDelProfesional(profId, desde, hasta)
     .filter(a => ESTADOS_PENDIENTES.includes(a.status || 'Programada'));
 }
@@ -9316,13 +10966,15 @@ function huecosLibres(profId, desde, hasta){
 
     const ocupadas = DB.appointments
       .filter(a => a.professionalId === profId && a.date === fecha && a.status !== 'Cancelada')
-      .map(a => minutosDeHora(a.time));
+      .map(a => ({ini: minutosDeHora(a.time), dur}))
+      // y lo que atiende en otro consultorio, con su propia duración
+      .concat(externasQueOcupan(profId, fecha).map(x => ({ini: minutosDeHora(x.time), dur: durExterna(x)})));
 
     const libres = [];
     const fin = minutosDeHora(h.end);
     for(let m = minutosDeHora(h.start); m + dur <= fin; m += dur){
       if(fecha === hoy && m < ahoraMin) continue;
-      if(ocupadas.some(o => o < m + dur && o + dur > m)) continue;
+      if(ocupadas.some(o => o.ini < m + dur && o.ini + o.dur > m)) continue;
       libres.push(horaDeMinutos(m));
     }
     if(libres.length) dias.push({fecha, horas: libres, nota: h.note, excepcion: !!h.isException});
@@ -9334,7 +10986,7 @@ function textoPorAtender(profId, periodo){
   const pr = DB.professionals.find(p=>p.id===profId);
   if(!pr) return '';
   const {desde, hasta, titulo} = rangoDeAgenda(periodo);
-  const citas = citasPorAtender(profId, desde, hasta);
+  const citas = citasPorAtenderDelProfesional(profId, desde, hasta);
 
   let texto = `Hola ${nombreDePila(pr.name)}, estos son los pacientes que tienes `
             + `citados por atender ${titulo} en el ${nombreDelCentro()}.\n`;
@@ -9517,7 +11169,7 @@ function renderRolModal(){
   if(!pr || !caja) return;
   const {desde, hasta, titulo} = rangoDeAgenda(rolPeriodo);
   const citas = citasDelProfesional(pr.id, desde, hasta);
-  const pendientes = citasPorAtender(pr.id, desde, hasta);
+  const pendientes = citasPorAtenderDelProfesional(pr.id, desde, hasta);
   const libres = huecosLibres(pr.id, desde, hasta);
   const texto = textoParaEnviar(pr.id, rolPeriodo, rolTipo);
 
@@ -9762,7 +11414,10 @@ function resumenDePacienteEnCitas(citas){
 
   // Con precio pactado se nombra el total, que es lo que se habló con el
   // paciente. El de sesión va detrás, como referencia.
-  const cabecera = conPaquete
+  const veDinero = puedo('pagos.ver');
+  const cabecera = !veDinero
+    ? `<b>${esc(p.name)}</b> · ${conPaquete ? `paquete de ${paq.total} sesiones` : 'se atiende sesión por sesión'}`
+    : conPaquete
     ? `<b>${esc(p.name)}</b> · paquete de ${paq.total} sesiones por `
       + `<b>${fmtMoney(bal.totalPrice)}</b> <span class="hint">(${fmtMoney(precio)} por sesión)</span>`
     : `<b>${esc(p.name)}</b> · se atiende sesión por sesión a ${fmtMoney(precio)}`;
@@ -9786,7 +11441,8 @@ function resumenDePacienteEnCitas(citas){
   // El desglose entero —precio, pagado, saldo, deuda de lo ya atendido—
   // vive en Reportes, en «Cómo va cada paciente». Tenerlo en los dos
   // sitios no daba más información: obligaba a compararlos.
-  const dinero = `
+  // Quien no ve los pagos no ve montos: solo si está pagado o no.
+  const dinero = !veDinero ? `<p style="margin:8px 0 4px">${chipPagoDelPaciente(p)}</p>` : `
     <p style="margin:8px 0 4px">
       ${deudaDeLoDado > 0
         ? `<b style="color:var(--alert)">Debe ${fmtMoney(deudaDeLoDado)}</b>
@@ -9857,20 +11513,33 @@ function viewCitasHtml(rows, visibles, avisoDeAntes){
       </div>
     </div>
     <div class="formpanel" id="apptForm">
+      ${puedoUsarOtroConsultorio() ? `
+      <div class="field" style="margin-bottom:12px"><label>¿Dónde es la atención?</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn small">MAGUSA (paciente del centro)</button>
+          <button type="button" class="btn small secondary" onclick="pasarAOtroConsultorio()">
+            ${esc(nombreCortoDeConsultorio(ultimoConsultorioExterno()))} u otro consultorio →</button>
+        </div>
+        <span class="hint">Si es un paciente de otro consultorio, solo se anotan sus datos generales y el pago,
+          y la hora queda ocupada en tu agenda. Si una cita que ya guardaste aquí era de afuera,
+          ábrela con ✏️ y toca ese botón: pasa con su paciente, fecha y hora.</span></div>` : ''}
       <div id="af_editBanner"></div>
       <div id="af_paqueteHint"></div>
       <div id="af_availabilityHint"></div>
       <div class="formgrid">
         <div class="field" style="position:relative"><label>Paciente</label>
           <input type="text" id="af_patientFilter" autocomplete="off" style="margin-bottom:6px"
-                 placeholder="Escribe para buscar por nombre o DNI…"
+                 placeholder="DNI o nombre del paciente…"
                  oninput="buscarPacienteParaCita(this.value)">
           <div id="apptPatientResults" class="searchDropdown" style="display:none"></div>
+          ${puedo('pacientes.editar') ? `<button type="button" class="btn small secondary" id="af_pacienteNuevo"
+             onclick="pacienteNuevoDesdeCita()"
+             title="Registra solo sus datos básicos y vuelve a esta cita">➕ Paciente nuevo</button>` : ''}
           <!-- Arranca sin nadie elegido a propósito: con el primero de la
                lista puesto, se guardaba la cita a nombre de quien no era.
                Una vez elegido, el desplegable se esconde: tener el nombre
                escrito arriba y repetido abajo no aclara nada. -->
-          <select id="af_patient" onchange="fillApptFromPatient()">
+          <select id="af_patient" onchange="fillApptFromPatient()" style="display:none">
             <option value="">— o elígelo de la lista —</option>
             ${DB.patients.filter(p=>p.active!==false || (editingApptId && (DB.appointments.find(a=>a.id===editingApptId)||{}).patientId===p.id)).map(p=>`<option value="${p.id}">${p.name}</option>`).join('')}
           </select>
@@ -9878,7 +11547,7 @@ function viewCitasHtml(rows, visibles, avisoDeAntes){
           <div id="af_juntosWrap" style="margin-top:8px"></div>
         </div>
         <div class="field"><label>Profesional</label>
-          <select id="af_prof" onchange="checkProfAvailabilityHint()">${DB.professionals.filter(pr=>pr.active!==false || (editingApptId && (DB.appointments.find(a=>a.id===editingApptId)||{}).professionalId===pr.id)).map(pr=>`<option value="${pr.id}">${pr.name}</option>`).join('')}</select>
+          <select id="af_prof" onchange="checkProfAvailabilityHint()">${profesionalesQuePuedoElegir().filter(pr=>pr.active!==false || (editingApptId && (DB.appointments.find(a=>a.id===editingApptId)||{}).professionalId===pr.id)).map(pr=>`<option value="${pr.id}">${pr.name}</option>`).join('')}</select>
         </div>
         <div class="field"><label>Fecha</label>
           <input type="date" id="af_date" value="${todayISO()}"
@@ -9921,6 +11590,15 @@ function viewCitasHtml(rows, visibles, avisoDeAntes){
         <div class="field"><label>Estado</label>
           <select id="af_status"><option>Programada</option><option>Confirmada</option><option>Reprogramada</option><option>Completada</option><option>No asistió</option><option>Cancelada</option></select>
           <p class="hint" id="af_statusHint" style="display:none">El estado se cambia desde la tabla de Citas, no aquí (para no descuadrar el conteo de sesiones).</p>
+        </div>
+        <div class="field"><label>¿Viene referido? (opcional)</label>
+          <input id="af_referido" list="dl_referidos" maxlength="150" autocomplete="off"
+                 placeholder="Ej: Colegio San José (convenio), otro paciente, pediatra…">
+          ${datalistDeReferidos()}
+          <p class="hint" style="margin-top:3px">Quién lo mandó. Sirve para saber qué convenio o qué contacto trae pacientes.</p>
+        </div>
+        <div class="field" style="grid-column:span 2"><label>Observación (opcional)</label>
+          <textarea id="af_obs" rows="2" maxlength="500" placeholder="Lo que convenga dejar escrito de esta cita"></textarea>
         </div>
       </div>
       <div class="field" id="af_meetingWrap" style="display:none;margin-top:8px">
@@ -9967,6 +11645,8 @@ function editAppt(id){
   document.getElementById('af_room').value = a.room||'';
   toggleRoomField();
   document.getElementById('af_tipoSesion').value = tipoDeSesion(a);
+  document.getElementById('af_referido').value = a.referidoPor || '';
+  document.getElementById('af_obs').value = a.observacion || '';
   const selTP = document.getElementById('af_tipoPaciente');
   if(selTP) selTP.value = a.tipoPaciente || '';
   pintarQueEsLaSesion();
@@ -9982,6 +11662,7 @@ function editAppt(id){
 }
 function cancelApptEdit(){
   editingApptId = null;
+  ['af_referido','af_obs'].forEach(i => { const el = document.getElementById(i); if(el) el.value = ''; });
   document.getElementById('af_status').disabled = false;
   document.getElementById('af_statusHint').style.display = 'none';
   document.getElementById('af_editBanner').innerHTML = '';
@@ -10043,6 +11724,18 @@ function conflictosDeCita(cita){
       conflictos.push(`${findName(DB.patients, x)} ya tiene otra cita a las ${cuando} (${a.modality}).`);
     });
   });
+  // Lo que el profesional atiende en otro consultorio también ocupa su
+  // hora: no puede estar aquí y allá a la vez (db/44).
+  if(professionalId){
+    externasQueOcupan(professionalId, date).forEach(x=>{
+      const xIni = minutosDeHora(x.time), xFin = xIni + durExterna(x);
+      if(xIni < fin && xFin > ini){
+        conflictos.push(`${findName(DB.professionals, professionalId)} está atendiendo en `
+          + `${nombreCortoDeConsultorio(x.consultorio)} de ${x.time} a `
+          + `${horaDeMinutos(minutosDeHora(x.time) + durExterna(x))}.`);
+      }
+    });
+  }
   return conflictos;
 }
 /* ---- El cruce de agenda ya no se puede forzar ---------------------
@@ -10107,20 +11800,24 @@ function horasLibresDe(profId, fecha, sala){
     && (a.professionalId === profId
         || (sala && a.room === sala && a.modality === 'Presencial')));
 
+  // Sus horas en otro consultorio, cada una con su propia duración.
+  const afuera = externasQueOcupan(profId, fecha);
+
   const libres = [];
   for(let m = ini; m + dur <= fin; m += dur){
     const choca = ocupadas.some(a => {
       const aIni = minutosDeHora(a.time), aFin = aIni + dur;
       return aIni < m + dur && aFin > m;
+    }) || afuera.some(x => {
+      const xIni = minutosDeHora(x.time);
+      return xIni < m + dur && xIni + durExterna(x) > m;
     });
     if(!choca) libres.push(horaDeMinutos(m));
   }
-  return {libres, horario: `${sched.start} – ${sched.end}`, ocupadas: ocupadas.length};
+  return {libres, horario: `${sched.start} – ${sched.end}`, ocupadas: ocupadas.length + afuera.length};
 }
 
-function horaDeMinutos(m){
-  return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0');
-}
+/* horaDeMinutos(m) está más arriba, junto a las horas libres. */
 
 /* ---- Los días en que ese profesional tiene hueco ------------------
 
@@ -10333,6 +12030,8 @@ async function saveAppt(){
       address: document.getElementById('af_address').value.trim(),
       reference: document.getElementById('af_reference').value.trim(),
       tipoSesion: document.getElementById('af_tipoSesion').value,
+      referidoPor: document.getElementById('af_referido').value.trim(),
+      observacion: document.getElementById('af_obs').value.trim(),
     // Vacío = lo que el sistema deduce. Se resuelve ahora y se guarda
     // escrito: dentro de un año, recalcularlo daría otra cosa, porque
     // para entonces esa persona ya tendría más sesiones encima.
@@ -10363,6 +12062,8 @@ async function saveAppt(){
     address: document.getElementById('af_address').value.trim(),
     reference: document.getElementById('af_reference').value.trim(),
     tipoSesion: document.getElementById('af_tipoSesion').value,
+    referidoPor: document.getElementById('af_referido').value.trim(),
+    observacion: document.getElementById('af_obs').value.trim(),
     // Vacío = lo que el sistema deduce. Se resuelve ahora y se guarda
     // escrito: dentro de un año, recalcularlo daría otra cosa, porque
     // para entonces esa persona ya tendría más sesiones encima.
@@ -10373,7 +12074,10 @@ async function saveAppt(){
     reminderSent: false,
   };
   DB.appointments.push(a);
-  await setColl('appointments', DB.appointments);
+  const okNueva = await setColl('appointments', DB.appointments);
+  // Se había anotado en otro consultorio por error y ahora quedó aquí:
+  // la de afuera se quita recién cuando esta ya está guardada.
+  if(okNueva && externaPorMover) await quitarExternaMovida();
   toggleForm('apptForm');
   renderPanel();
   // Si se venía agendando en cadena para este paciente, se ofrece la siguiente
@@ -10643,6 +12347,7 @@ async function changeStatus(id,status){
   }
   await setColl('patients', DB.patients);
   renderPanel();
+  if(status==='Completada' && ok) ofrecerPlanTrasConsulta(appt, patient);
 }
 /* Quiénes vienen a esta misma sesión, además del paciente de la cita.
    Vive fuera del formulario porque el panel se redibuja y si no, se
@@ -10810,15 +12515,93 @@ function buscarPacienteParaCita(query){
   if(!box) return;
   const q = (query||'').trim().toLowerCase();
   if(!q){ box.innerHTML=''; box.style.display='none'; return; }
-  const matches = DB.patients
-    .filter(p => p.active!==false && pacienteCoincide(p, q))
-    .slice(0, 8);
-  box.innerHTML = matches.length
-    ? matches.map(p=>`<div class="searchResultRow" onclick="elegirPacienteParaCita('${p.id}')">
-        <b>${esc(p.name)}</b><br><span class="hint">DNI: ${esc(p.dni||'—')}${
-          p.isMinor && p.guardianName? ' · apoderado: '+esc(p.guardianName):''}</span></div>`).join('')
-    : `<div class="hint" style="padding:10px">Sin coincidencias.</div>`;
+  const r = pacientesParaBuscar(DB.patients.filter(p => p.active!==false), q);
+  const matches = r.exactos;
+  box.innerHTML = r.lista.length
+    ? filasDePacientes(r, p => `elegirPacienteParaCita('${p.id}')`)
+    : (/^\d{8}$/.test(q) && puedo('pacientes.editar'))
+      ? `<div class="hint" style="padding:10px" id="af_dniNuevo">No es paciente del centro todavía. Buscando sus datos…</div>`
+      : sinCoincidenciasDe(q);
   box.style.display = 'block';
+  if(!matches.length && /^\d{8}$/.test(q) && puedo('pacientes.editar')) datosDePacienteNuevo(q);
+}
+
+/* Un DNI que no es paciente del centro: se buscan sus datos —primero lo
+   que ya hay (sus atenciones de afuera, apoderados, acompañantes…), al
+   final apiperu.dev— y se ofrece registrarlo sin salir de la cita. Antes
+   la búsqueda decía «Sin coincidencias» y ahí terminaba: había que ir a
+   Pacientes, escribir todo de nuevo y volver a empezar la cita. */
+const nombresPorDni = {};          // lo ya consultado: no se gasta dos veces
+let citaEnEspera = null;           // la cita a medio escribir mientras se registra al paciente
+async function datosDePacienteNuevo(dni){
+  const pintar = html => { const el = document.getElementById('af_dniNuevo'); if(el) el.innerHTML = html; };
+  let nombre = nombresPorDni[dni] || '';
+  if(!nombre){
+    const afuera = typeof misExternas === 'function' ? misExternas().find(x => x.documento === dni) : null;
+    const local = afuera ? null : buscarDniEnBaseLocal(dni);
+    nombre = afuera ? afuera.nombre : (local ? local.name : '');
+  }
+  if(!nombre && STORAGE_MODE === 'api'){
+    try{
+      const r = await fetch('api/dni.php', {method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({dni})});
+      const d = await r.json();
+      if(r.ok && d.ok && d.nombre) nombre = d.nombre;
+    }catch(e){ /* sin conexión: se registra escribiendo el nombre */ }
+  }
+  if(nombre) nombresPorDni[dni] = nombre;
+  // Si mientras tanto se escribió otra cosa, esta respuesta ya no va.
+  if(((document.getElementById('af_patientFilter') || {}).value || '').trim() !== dni) return;
+  pintar(`No es paciente del centro todavía.<br>
+    ${nombre ? `DNI ${esc(dni)}: <b>${esc(nombre)}</b><br>` : 'No se encontró el nombre: lo escribes en la ficha.<br>'}
+    <button class="btn small" style="margin-top:6px" onclick="registrarPacienteDesdeCita('${dni}')">
+      ➕ Registrarlo como paciente y seguir con la cita</button>`);
+}
+
+/* «➕ Paciente nuevo» en la cita: si lo escrito en la búsqueda es un DNI,
+   viaja a la ficha; si no (un menor sin DNI, o solo se sabe el nombre),
+   la ficha se abre en blanco con ese nombre. */
+function pacienteNuevoDesdeCita(){
+  const q = ((document.getElementById('af_patientFilter') || {}).value || '').trim();
+  const esDni = /^\d{8}$/.test(q);
+  registrarPacienteDesdeCita(esDni ? q : '');
+  if(!esDni && q && !/\d/.test(q)) setTimeout(() => {
+    const n = document.getElementById('pf_name'); if(n && !n.value) n.value = q.toUpperCase();
+  }, 200);
+}
+function registrarPacienteDesdeCita(dni){
+  const val = id => ((document.getElementById(id) || {}).value || '');
+  citaEnEspera = {dni, date: val('af_date'), time: val('af_time'), modality: val('af_modality'),
+                  tipoSesion: val('af_tipoSesion'), externa: externaPorMover};
+  const nombre = nombresPorDni[dni] || '';
+  irANuevoPaciente();
+  setTimeout(() => {
+    const d = document.getElementById('pf_dni'), n = document.getElementById('pf_name');
+    if(d) d.value = dni;
+    if(n && nombre) n.value = nombre;
+    // La cita ya se está armando allá: aquí no se agenda otra, o quedarían dos.
+    const fd = document.getElementById('pf_firstDate'); if(fd) fd.value = '';
+    const bloque = document.getElementById('pf_consultaBloque'); if(bloque) bloque.style.display = 'none';
+    const pm = document.getElementById('pf_modality');
+    if(pm && citaEnEspera && citaEnEspera.modality){ pm.value = citaEnEspera.modality; }
+    showToast('Pon sus datos básicos y guarda: vuelves a la cita con lo que ya habías puesto.');
+  }, 150);
+}
+
+/* Después de guardar al paciente nuevo, de vuelta a la cita que quedó a
+   medio escribir, con él ya elegido. */
+function volverACitaEnEspera(patientId){
+  const c = citaEnEspera; citaEnEspera = null;
+  irAAgendarPaciente(patientId);
+  setTimeout(() => {
+    const poner = (id, v) => { const el = document.getElementById(id); if(el && v) el.value = v; };
+    poner('af_date', c.date); poner('af_time', c.time); poner('af_tipoSesion', c.tipoSesion);
+    const am = document.getElementById('af_modality');
+    if(am && c.modality){ am.value = c.modality; am.dispatchEvent(new Event('change')); }
+    // Si venía pasando una atención de otro consultorio, el paso sigue en pie.
+    if(c.externa) externaPorMover = c.externa;
+    if(typeof checkProfAvailabilityHint === 'function') checkProfAvailabilityHint();
+  }, 320);
 }
 function elegirPacienteParaCita(id){
   const sel = document.getElementById('af_patient');
@@ -10842,12 +12625,14 @@ function pintarPacienteDeCita(){
 
   if(!p){
     filtro.style.display = '';
-    sel.style.display = '';
+    { const b = document.getElementById('af_pacienteNuevo'); if(b) b.style.display = ''; }
+    sel.style.display = 'none';
     caja.style.display = 'none';
     caja.innerHTML = '';
     return;
   }
   filtro.style.display = 'none';
+  { const b = document.getElementById('af_pacienteNuevo'); if(b) b.style.display = 'none'; }
   sel.style.display = 'none';
   caja.style.display = '';
   caja.innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;
@@ -11366,6 +13151,7 @@ function viewProfesionales(){
         <button class="ibtn" onclick="abrirRolProfesional('${pr.id}')" title="Enviarle su rol de pacientes" aria-label="Enviarle su rol">📋</button>
         <button class="ibtn" onclick="abrirConstanciaProfesional('${pr.id}')" title="Constancia de trabajo o de prestación de servicios" aria-label="Constancia">📄</button>
         <button class="ibtn" onclick="showAvailability('${pr.id}')" title="Ver su disponibilidad" aria-label="Ver disponibilidad">📅</button>
+        ${esAdministrador() && !modoVistaPrevia ? `<button class="ibtn" onclick="verComoProfesional('${pr.id}')" title="Ver el panel como lo ve ella (vista previa, no guarda nada)" aria-label="Ver como ella">👁</button>` : ''}
         <button class="ibtn" onclick="editProf('${pr.id}')" title="Editar la ficha" aria-label="Editar">✏️</button>
         <button class="ibtn" onclick="toggleActive('professionals','${pr.id}')"
           title="${pr.active===false?'Habilitar':'Inhabilitar: sale de la lista, sin borrar nada'}"
@@ -12047,7 +13833,13 @@ function trozosDeFecha(iso){
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||''));
   return m ? {a:Number(m[1]), m:Number(m[2]), d:Number(m[3])} : null;
 }
+/* Acepta las dos formas: isoDe(2026, 2, 28) y isoDe(unaFecha). Hubo dos
+   funciones con este nombre —la del calendario, solo con fecha, se
+   declaró más abajo— y en JavaScript gana la última: los gastos fijos y
+   los períodos de pago a profesionales recibían números donde esperaban
+   una fecha, y la pestaña Finanzas dejó de abrir. Una sola, para las dos. */
 function isoDe(a, m, d){
+  if(a instanceof Date) return fechaLocalISO(a);
   return `${a}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 }
 function ultimoDiaDelMes(a, m){ return new Date(a, m, 0).getDate(); }
@@ -13058,6 +14850,7 @@ const QUE_HACE_EL_PERMISO = {
   'backup.exportar':      'Descargar la copia de seguridad',
   'ver.todo':             'Ver los pacientes y la agenda de TODO el centro, no solo los suyos',
   'bajas.ejecutar':       'Aprobar las eliminaciones que piden los demás',
+  'planes.activar':       'Activar los planes y paquetes que sugieren las profesionales',
 };
 
 const NOMBRE_DEL_MODULO = {
@@ -13452,6 +15245,119 @@ function accesoDe(personaId){
 
 /* El botón que va en la fila de la persona: cambia según tenga cuenta o
    no, y según si ya puso su propia clave. */
+/* ===================== VER COMO LA PSICÓLOGA =====================
+   Administración revisa lo que ve una profesional en su cuenta —sus
+   pestañas, su resumen, sus pacientes, el verde y rojo de los pagos— sin
+   pedirle la clave ni entrar con la suya.
+
+   Es una VISTA PREVIA y nada más: el panel trabaja sobre una COPIA de los
+   datos recortada a lo que el servidor le mandaría a ella (sus pacientes,
+   sus citas, las de las demás como hora ocupada, ningún pago), y mientras
+   dura no sale ningún pedido de escritura al servidor. El candado va en
+   el punto más bajo —fetch y setColl—, no escondiendo botones: un
+   guardado desde esta vista mandaría colecciones recortadas, y el
+   servidor, que ve que quien guarda es administración, daría de baja todo
+   lo que no vino. Al salir se vuelve a la copia original intacta.
+
+   Límite que se dice: lo que ella anota en «Otro consultorio» no se ve
+   entero aquí —a administración solo le llega la hora ocupada—, porque
+   son datos de otro centro. */
+let modoVistaPrevia = null;
+const fetchSinVistaPrevia = window.fetch.bind(window);
+window.fetch = function(url, o){
+  const metodo = String((o && o.method) || 'GET').toUpperCase();
+  if(modoVistaPrevia && metodo !== 'GET'){
+    return Promise.reject(new Error('Vista previa: no se guarda nada.'));
+  }
+  return fetchSinVistaPrevia(url, o);
+};
+
+const PERMISOS_PROFESIONAL_DE_RESPALDO = ['alertas.ver','citas.ver','citas.editar','pacientes.ver',
+  'pacientes.editar','historia.ver','historia.editar','historia.firmar','informes.editar'];
+
+async function permisosParaVistaPrevia(profId){
+  const u = accesoDe(profId);
+  if(STORAGE_MODE === 'api' && u && u.id){
+    try{
+      const r = await fetchSinVistaPrevia(`${API_URL}?accion=permisos_de_usuario&id=${encodeURIComponent(u.id)}`, {credentials:'same-origin'});
+      const j = await r.json();
+      if(j.ok){
+        const quit = new Set(j.quitados || []);
+        return [...new Set([...(j.deSusPerfiles || []), ...(j.agregados || [])])].filter(x => !quit.has(x));
+      }
+    }catch(e){ /* sin servidor: se usa el perfil de siempre */ }
+  }
+  return PERMISOS_PROFESIONAL_DE_RESPALDO.slice();
+}
+
+async function verComoProfesional(profId){
+  if(modoVistaPrevia || !esAdministrador()) return;
+  const pr = DB.professionals.find(p => p.id === profId);
+  if(!pr) return;
+  const permisos = await permisosParaVistaPrevia(profId);
+  // Lo que ella vería de pagos se calcula AHORA, con los datos de quien sí
+  // los ve: después la copia ya no tiene pagos.
+  const suyas = DB.appointments.filter(a => a.professionalId === profId);
+  const pagadas = new Set(suyas.filter(citaEstaPagada).map(a => a.id));
+  const susPacientes = DB.patients.filter(p => p.professionalId === profId);
+  const deudas = {};
+  susPacientes.forEach(p => { const d = deudaVencida(p); if(d > 0) deudas[p.id] = {deuda: d}; });
+
+  modoVistaPrevia = {profId, nombre: pr.name, dbReal: DB, usuarioReal: usuarioDelPanel,
+    pestana: currentTab, planesReal: planesCache,
+    deudasReal: deudasDelServidor, pagadasReal: citasPagadasDelServidor};
+
+  const copia = structuredClone(DB);
+  const ids = new Set(susPacientes.map(p => p.id));
+  copia.patients = copia.patients.filter(p => ids.has(p.id));
+  copia.appointments = copia.appointments.map(a => a.professionalId === profId ? a : {
+    id: a.id, ajena: true, patientId: '', professionalId: '', participantes: [], reprogramaciones: [],
+    date: a.date, time: a.time, modality: a.modality, room: a.room || '', status: a.status});
+  ['payments','expenses','usuarios','personalEntries'].forEach(k => { if(Array.isArray(copia[k])) copia[k] = []; });
+  DB = copia;
+  usuarioDelPanel = {...(modoVistaPrevia.usuarioReal || {}), nombre_completo: pr.name,
+    persona_uid: profId, roles: ['profesional'], permisos, vistaPrevia: true};
+  deudasDelServidor = deudas;
+  citasPagadasDelServidor = pagadas;
+  planesCache = (planesCache || []).filter(x => ids.has(x.pacienteId));
+
+  pintarAvisoDeVistaPrevia();
+  currentTab = 'resumen';
+  renderTabs(); renderPanel();
+  showToast(`Estás viendo el panel como ${pr.name}. No se guarda nada.`);
+}
+
+function salirDeVistaPrevia(){
+  if(!modoVistaPrevia) return;
+  const v = modoVistaPrevia;
+  DB = v.dbReal;
+  usuarioDelPanel = v.usuarioReal;
+  planesCache = v.planesReal;
+  deudasDelServidor = v.deudasReal;
+  citasPagadasDelServidor = v.pagadasReal;
+  modoVistaPrevia = null;
+  pintarAvisoDeVistaPrevia();
+  currentTab = tabsDeEstePanel().some(t => t.id === v.pestana) ? v.pestana : 'resumen';
+  renderTabs(); renderPanel();
+  showToast('Volviste a tu panel de administración.');
+}
+
+function pintarAvisoDeVistaPrevia(){
+  let el = document.getElementById('avisoVistaPrevia');
+  if(!modoVistaPrevia){ if(el) el.remove(); document.body.style.paddingTop = ''; return; }
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'avisoVistaPrevia';
+    el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#C078A8;color:#fff;'
+      + 'padding:8px 14px;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;'
+      + 'font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.2)';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `👁 Estás viendo el panel como <u>${esc(modoVistaPrevia.nombre)}</u> · vista previa: no se guarda nada
+    <button class="btn small" style="background:#fff;color:#24546C" onclick="salirDeVistaPrevia()">Salir de la vista previa</button>`;
+  document.body.style.paddingTop = '44px';
+}
+
 function botonDeAcceso(personaId, coleccion){
   if(STORAGE_MODE !== 'api') return '';
   const u = accesoDe(personaId);
@@ -16927,15 +18833,22 @@ const CAL_COLOR = {
 };
 const CAL_ALTO_HORA = 56;          // px por hora en semana y día
 
-function isoDe(d){ return fechaLocalISO(d); }
+// isoDe(fecha) es la misma de los períodos de pago (más arriba): acepta
+// una fecha o año, mes y día. No volver a declararla acá.
 function fechaDeIso(iso){ const [a, m, d] = iso.split('-').map(Number); return new Date(a, m - 1, d); }
 function sumarDias(iso, n){ const d = fechaDeIso(iso); d.setDate(d.getDate() + n); return isoDe(d); }
 function lunesDe(iso){ const d = fechaDeIso(iso); const w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return isoDe(d); }
 function minutosDe(hhmm){ const [h, m] = String(hhmm || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
 
 function citasDelCalendario(){
-  return (DB.appointments || []).filter(a => a.date
+  const citas = (DB.appointments || []).filter(a => a.date
     && (!calProf || esCitaAjena(a) || a.professionalId === calProf));
+  // Las horas en otro consultorio van como bloque propio: ocupan la
+  // agenda aunque no sean una cita del centro (db/44).
+  const afuera = (DB.atencionesExternas || []).filter(x => x.date && x.time
+      && x.status !== 'Cancelada' && (!calProf || x.professionalId === calProf))
+    .map(x => ({...x, externa: true}));
+  return [...citas, ...afuera];
 }
 
 function cumpleanosDelDia(iso){
@@ -16948,7 +18861,8 @@ function cumpleanosDelDia(iso){
 /* Bloques que se pisan en el tiempo van lado a lado, no uno encima de
    otro: si no, la segunda sesión de las 3 quedaba escondida debajo. */
 function carrilesDelDia(citas, dura){
-  const ev = citas.map(a => ({a, ini: minutosDe(a.time), fin: minutosDe(a.time) + dura}))
+  const ev = citas.map(a => ({a, ini: minutosDe(a.time),
+                              fin: minutosDe(a.time) + (a.externa ? durExterna(a) : dura)}))
                   .sort((x, y) => x.ini - y.ini);
   const grupos = []; let g = null;
   ev.forEach(e => {
@@ -16973,6 +18887,18 @@ function bloqueDeCita(e, desdeMin){
   const alto = Math.max(22, (e.fin - e.ini) / 60 * CAL_ALTO_HORA - 2);
   const ancho = 100 / e.carriles;
   const pos = `top:${top}px;height:${alto}px;left:calc(${e.carril * ancho}% + 2px);width:calc(${ancho}% - 4px)`;
+  if(a.externa){
+    // La dueña ve a quién atiende y puede abrirla; administración ve solo
+    // que esa profesional está ocupada en el otro consultorio.
+    const donde = nombreCortoDeConsultorio(a.consultorio);
+    const mia = !a.ajena;
+    const pr = DB.professionals.find(x => x.id === a.professionalId);
+    const quien = mia ? (a.nombre || '') : (pr ? nombreDePila(pr.name) : '');
+    const titulo = `${rangoHoras(a.time, durExterna(a))} · En ${a.consultorio}${quien ? ' · ' + quien : ''}`;
+    return `<div class="calCita externa" style="${pos}" title="${esc(titulo)}"
+        ${mia ? `onclick="currentTab='otroConsultorio'; renderTabs(); editarExterna('${a.id}')"` : ''}>
+      <b>${esc(a.time)} · ${esc(donde)}</b>${alto > 34 ? `<span>${esc(quien)}</span>` : ''}</div>`;
+  }
   if(esCitaAjena(a)){
     return `<div class="calCita ajena" style="${pos}" title="Ocupado: sesión de otra profesional">
       <b>${esc(a.time || '')} · Ocupado</b>${a.room ? esc(a.room) : ''}</div>`;
@@ -16995,7 +18921,7 @@ function cuadriculaDeHoras(dias){
   // Las horas que se muestran: de 8 a 20, estiradas si hay citas fuera.
   let desde = 8 * 60, hasta = 20 * 60;
   citas.forEach(a => { desde = Math.min(desde, Math.floor(minutosDe(a.time) / 60) * 60);
-                       hasta = Math.max(hasta, Math.ceil((minutosDe(a.time) + dura) / 60) * 60); });
+                       hasta = Math.max(hasta, Math.ceil((minutosDe(a.time) + (a.externa ? durExterna(a) : dura)) / 60) * 60); });
   const horas = []; for(let m = desde; m < hasta; m += 60) horas.push(m);
   const hoy = todayISO();
   const cols = `56px repeat(${dias.length}, minmax(${dias.length > 1 ? 110 : 260}px, 1fr))`;
@@ -17046,6 +18972,8 @@ function vistaDeMes(iso){
           onclick="calVista='dia'; calFecha='${d}'; renderPanel();" title="Ver el día">
         <span class="num">${Number(d.slice(8))}</span>${cumple.length ? ` <span title="Cumpleaños: ${esc(cumple.join(', '))}">🎂</span>` : ''}
         ${delDia.slice(0, 3).map(a => {
+          if(a.externa) return `<div class="item" style="--c:#B490C0" title="${esc(a.consultorio)}">${
+            esc(a.time)} ${esc(nombreCortoDeConsultorio(a.consultorio))}</div>`;
           const p = DB.patients.find(x => x.id === a.patientId);
           return `<div class="item" style="--c:${esCitaAjena(a) ? '#8a97a0' : (CAL_COLOR[a.status] || 'var(--primary)')}">${
             esc(a.time || '')} ${esCitaAjena(a) ? 'Ocupado' : esc(p ? nombreDePila(p.name) : '—')}</div>`;
@@ -17250,6 +19178,7 @@ async function deleteCalEvent(id){
    que está abierta, y las que faltan son justamente las que nadie abre. */
 
 let pendientesDeHistoria = null;   // null = todavía no se preguntó
+let pidiendoPendientes = false;    // ya hay un pedido en camino
 
 async function cargarPendientesDeHistoria(){
   if(STORAGE_MODE !== 'api'){ pendientesDeHistoria = []; return; }
@@ -17264,11 +19193,24 @@ async function cargarPendientesDeHistoria(){
    «0 pendientes» antes de preguntar sería mentira. */
 function bloqueDeAtencionesSinRegistrar(){
   if(pendientesDeHistoria === null){
-    cargarPendientesDeHistoria().then(()=>{ if(currentTab==='alertas') renderPanel(); });
-    // La bandeja de bajas se pide igual que los pendientes de historia:
-    // el panel no puede saber que alguien pidio una baja desde otra
-    // pantalla, y el administrador tiene que verla sin recargar.
-    cargarBajasPendientes().then(()=>{ if(currentTab==='alertas') renderPanel(); });
+    // Se pide UNA vez y se redibuja cuando llegan LAS DOS respuestas.
+    // Antes cada una redibujaba por su lado, y para quien no ejecuta
+    // bajas la bandeja contesta al instante sin ir al servidor: ese
+    // redibujo volvía a entrar aquí con los pendientes todavía en
+    // camino, volvía a pedirlos, y así sin fin — la página de la
+    // profesional se colgaba con miles de pedidos por minuto.
+    if(!pidiendoPendientes){
+      pidiendoPendientes = true;
+      // La bandeja de bajas se pide junto con los pendientes de historia:
+      // el panel no puede saber que alguien pidió una baja desde otra
+      // pantalla, y el administrador tiene que verla sin recargar.
+      Promise.all([cargarPendientesDeHistoria(), cargarBajasPendientes()])
+        .finally(()=>{
+          pidiendoPendientes = false;
+          if(pendientesDeHistoria === null) pendientesDeHistoria = [];
+          if(currentTab==='alertas') renderPanel();
+        });
+    }
     return '';
   }
   if(!pendientesDeHistoria.length) return '';
@@ -17337,6 +19279,7 @@ function viewAlertas(){
   const today = todayISO();
   // 1) Citas próximas (2 días) sin recordatorio
   const proximasCitas = DB.appointments.filter(a=>{
+    if(a.ajena) return false;   // la hora de una colega no es un recordatorio suyo
     const d = daysUntil(a.date);
     return d>=0 && d<=2 && a.status!=='Cancelada' && a.status!=='Completada';
   }).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
@@ -17454,6 +19397,8 @@ function viewAlertas(){
 
   return `
     <div class="sectiontitle"><h2>Alertas y avisos</h2></div>
+    ${bloqueDeOtroConsultorio()}
+    ${bloqueDePlanesPorActivar()}
     ${avisoDeBajas()}
     ${avisoDeHabilitacion()}
     ${avisoDeCopias()}
@@ -17468,11 +19413,11 @@ function viewAlertas(){
       : `<div class="empty">No hay citas próximas por recordar.</div>`}
     </div>
 
-    <h3 style="margin-top:22px">Pagos pendientes</h3>
+    ${puedo('pagos.ver') ? `<h3 style="margin-top:22px">Pagos pendientes</h3>
     <div class="tablewrap">
       ${pagosRows? `<table><tr><th>Paciente</th><th>Estado</th><th>Monto aprox.</th><th>Enviar</th></tr>${pagosRows}</table>`
       : `<div class="empty">No hay pagos pendientes. 🎉</div>`}
-    </div>
+    </div>` : ''}
 
     <h3 style="margin-top:22px">Informes pendientes por presentar</h3>
     <div class="tablewrap">
@@ -17483,17 +19428,17 @@ function viewAlertas(){
     ${bloqueAlertaPruebas()}
     ${typeof bloqueAlertaMateriales==='function'? bloqueAlertaMateriales() : ''}
 
-    <h3 style="margin-top:22px">Profesionales con pago pendiente</h3>
+    ${puedo('profesionales.editar') ? `<h3 style="margin-top:22px">Profesionales con pago pendiente</h3>
     <div class="tablewrap">
       ${profRows? `<table><tr><th>Profesional</th><th>Monto</th><th>Enviar</th></tr>${profRows}</table>`
       : `<div class="empty">Todos los profesionales están al día.</div>`}
-    </div>
+    </div>` : ''}
 
-    <h3 style="margin-top:22px">Practicantes — horario y actividades asignadas</h3>
+    ${puedo('practicantes.editar') ? `<h3 style="margin-top:22px">Practicantes — horario y actividades asignadas</h3>
     <div class="tablewrap">
       ${practicantesRows? `<table><tr><th>Practicante</th><th>Horario</th><th>Actividades</th><th>Enviar</th></tr>${practicantesRows}</table>`
       : `<div class="empty">Aún no hay practicantes registrados.</div>`}
-    </div>
+    </div>` : ''}
   `;
 }
 
@@ -29758,7 +31703,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-11-30p · Word con interlineado';
+const PANEL_VERSION = 'v2026-12-09o · estadísticas: ingreso, profesional por consultorio, tendencia y más';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'
@@ -29848,6 +31793,25 @@ async function cambiarCredenciales(){
   }
 }
 
+/* Arranca el panel sabiendo QUIÉN entró. Antes, al entrar con usuario y
+   clave se llamaba a bootApp() sin guardar a la persona: el panel creía
+   que estaba abierto sin clave, `puedo()` decía que sí a todo, y una
+   psicóloga veía la pantalla del administrador hasta que recargaba. El
+   servidor igual le negaba los datos, pero la pantalla mentía. Se le
+   pregunta al servidor por la sesión porque es él quien sabe sus permisos
+   completos (perfil + ajustes de esa persona). */
+async function entrarComo(usuario){
+  let u = usuario || null;
+  try{
+    const r = await fetch(`${API_URL}?accion=sesion`, {credentials:'same-origin'});
+    const s = await r.json();
+    if(s && s.usuario) u = s.usuario;
+  }catch(e){}
+  recordarUsuario(u);
+  currentTab = 'resumen';
+  bootApp();
+}
+
 async function attemptLogin(){
   const u = document.getElementById('login_user').value.trim();
   const p = document.getElementById('login_pass').value;
@@ -29878,7 +31842,7 @@ async function attemptLogin(){
         pedirClavePropia(d.usuario);
         return;
       }
-      bootApp();
+      await entrarComo(d.usuario);
     }catch(e){
       errEl.textContent = 'No se pudo contactar con el servidor.';
       errEl.style.display = 'block';
@@ -29958,7 +31922,7 @@ async function guardarClavePropia(){
     if(!r.ok || !d.ok){ decir(d.error || 'No se pudo cambiar.'); return; }
     err.style.display = 'none';
     showToast('Listo. Desde ahora entras con tu propia clave.');
-    bootApp();
+    await entrarComo(d.usuario);
   }catch(e){
     decir('No se pudo contactar con el servidor.');
   }
@@ -29967,6 +31931,11 @@ async function guardarClavePropia(){
 async function logout(){
   if(STORAGE_MODE==='api'){
     try{ await fetch(`${API_URL}?accion=logout`, {method:'POST', credentials:'same-origin'}); }catch(e){}
+    // Se recarga la página entera: si no, los pacientes y pagos que tenía
+    // cargados quien salió seguían en la memoria de la ventana, y la
+    // siguiente persona que entraba en la misma ventana los veía.
+    location.reload();
+    return;
   }
   document.getElementById('app').style.display = 'none';
   document.getElementById('login_user').value = '';

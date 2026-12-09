@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Centro;
 
 use Centro\Repos\Asistencia;
+use Centro\Repos\AtencionesExternas;
 use Centro\Repos\AuthConfig;
 use Centro\Repos\CentroInfo;
 use Centro\Repos\Cie10;
@@ -58,6 +59,9 @@ final class Colecciones
         'materiales', 'materialEntregas',
         // Las invitaciones para que un practicante llene su propia ficha.
         'practicanteInvitaciones',
+        // Lo que una profesional atiende en otro consultorio (db/44): va
+        // después de las citas, contra las que se comprueba el cruce.
+        'atencionesExternas',
     ];
 
     /**
@@ -105,6 +109,10 @@ final class Colecciones
         // Las invitaciones y las cuentas son administración del equipo:
         // quien las ve es quien puede dar de alta a alguien.
         'practicanteInvitaciones' => ['practicantes.editar', 'practicantes.editar'],
+        // Su agenda en otro consultorio es parte de su agenda: se lee y se
+        // escribe con los mismos permisos que las citas. Quién ve cada
+        // fila entera lo decide el repositorio (solo la dueña).
+        'atencionesExternas' => ['citas.ver',       'citas.editar'],
     ];
 
     /**
@@ -185,6 +193,7 @@ final class Colecciones
             'materiales'     => new Materiales(),
             'materialEntregas' => new MaterialEntregas(),
             'practicanteInvitaciones' => new InvitacionesPracticante(),
+            'atencionesExternas' => new AtencionesExternas(),
             default          => null,
         };
     }

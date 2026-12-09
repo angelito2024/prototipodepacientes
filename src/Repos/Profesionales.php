@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Centro\Repos;
 
+use Centro\Auth;
 use Centro\Database;
 use Centro\Repositorio;
 
@@ -107,7 +108,34 @@ final class Profesionales extends Repositorio
                 'weeklySchedule'              => $horarios[$uid] ?? null,
                 'scheduleExceptions'          => $excep[(int) $f['id']] ?? [],
                 'active'                      => (int) $f['activo'] === 1,
+                '_persona'                    => (int) $f['id'],
             ];
+        }
+        return self::soloLoQueLeToca($salida);
+    }
+
+    /**
+     * Una profesional necesita saber quiénes son sus colegas y a qué hora
+     * atienden —para no agendar encima—, pero no cuánto se le paga a cada
+     * una, su Yape, su cuenta, lo que se les debe ni su DNI. Todo eso le
+     * llegaba entero: la pantalla lo escondía, pero bastaba abrir la consola
+     * del navegador para leerlo. Se corta acá, en el servidor. Su propia
+     * ficha le llega completa: es su acuerdo con el centro.
+     *
+     * @param list<array<string,mixed>> $filas
+     * @return list<array<string,mixed>>
+     */
+    private static function soloLoQueLeToca(array $filas): array
+    {
+        $veTodo = Auth::veTodoElCentro() || Auth::puede('profesionales.editar');
+        $yo = Auth::personaId();
+        $publico = ['id', 'name', 'specialty', 'schedule', 'weeklySchedule',
+                    'scheduleExceptions', 'active', 'birthday'];
+        $salida = [];
+        foreach ($filas as $f) {
+            $propia = $yo !== null && $f['_persona'] === $yo;
+            unset($f['_persona']);
+            $salida[] = ($veTodo || $propia) ? $f : array_intersect_key($f, array_flip($publico));
         }
         return $salida;
     }

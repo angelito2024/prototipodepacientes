@@ -24,6 +24,7 @@ use Centro\Colecciones;
 use Centro\Database;
 use Centro\Http;
 use Centro\Repos\Bajas;
+use Centro\Repos\Planes;
 
 $accion = (string) ($_GET['accion'] ?? 'coleccion');
 
@@ -345,7 +346,10 @@ try {
             }
             $c = Http::cuerpo();
             try {
-                $n = \Centro\Repos\Deudas::publicar(is_array($c['deudas'] ?? null) ? $c['deudas'] : []);
+                $n = \Centro\Repos\Deudas::publicar(
+                    is_array($c['deudas'] ?? null) ? $c['deudas'] : [],
+                    is_array($c['citasPagadas'] ?? null) ? $c['citasPagadas'] : null
+                );
             } catch (RuntimeException $e) {
                 Http::error($e->getMessage(), 400);
             }
@@ -704,6 +708,46 @@ try {
             Http::ok(['hecho' => $r['hecho']]);
             break;
 
+        case 'planes':
+            // La bandeja de planes. Administración ve los de todo el
+            // centro; la profesional, los de sus pacientes.
+            Auth::exigir();
+            if (Auth::usuarioId() !== null && !Auth::puede('pacientes.ver')) {
+                Http::error('No tienes acceso a los pacientes.', 403);
+            }
+            Http::ok(['planes' => Planes::listar(), 'puedeActivar' => Planes::puedeActivar()]);
+            break;
+
+        case 'sugerir_plan':
+            // La profesional deja el plan para que administración le ponga
+            // precio y lo active. Sin precio a propósito: eso no es suyo.
+            Auth::exigir();
+            if (Auth::usuarioId() !== null && !Auth::puede('pacientes.ver')) {
+                Http::error('No tienes acceso a los pacientes.', 403);
+            }
+            $r = Planes::sugerir(Http::cuerpo());
+            if (!$r['ok']) {
+                Http::error((string) $r['error'], 400);
+            }
+            Http::ok($r);
+            break;
+
+        case 'resolver_plan':
+            // «Activado» lo marca el panel DESPUÉS de abrir el paquete por
+            // el camino de siempre; «Descartado» cierra la sugerencia.
+            Auth::exigir();
+            $c = Http::cuerpo();
+            $r = Planes::resolver(
+                (string) ($c['uid'] ?? ''),
+                (string) ($c['estado'] ?? ''),
+                (string) ($c['nota'] ?? '')
+            );
+            if (!$r['ok']) {
+                Http::error((string) $r['error'], 403);
+            }
+            Http::ok($r);
+            break;
+
         case 'pendientes_historia':
             // Cuántas atenciones se dieron sin que nadie escribiera nada.
             // Lo cuenta el servidor porque el panel solo tiene en memoria
@@ -722,10 +766,13 @@ try {
                    JOIN personas per ON per.id = c.paciente_id
                    LEFT JOIN hc_evoluciones ev ON ev.cita_id = c.id
                   WHERE c.estado = ? AND c.eliminado_en IS NULL
+                    AND (? = 1 OR c.profesional_id = ?)
                   GROUP BY per.uid, per.nombre_completo
                  HAVING sin_nota > 0
                   ORDER BY sin_nota DESC',
-                ['Completada']
+                // La profesional ve solo las atenciones que dio ella: los
+                // nombres de los pacientes de sus colegas no le corresponden.
+                ['Completada', Auth::veTodoElCentro() ? 1 : 0, Auth::personaId() ?? -1]
             );
             Http::ok(['ok' => true, 'pacientes' => array_map(static fn($f) => [
                 'paciente'   => (string) $f['paciente'],

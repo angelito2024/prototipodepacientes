@@ -49,6 +49,13 @@ final class Practicantes extends Repositorio
                 'active'         => (int) $f['activo'] === 1,
             ];
         }
+        // Quien no administra practicantes (una profesional) necesita su
+        // nombre para ver quién acompaña a un paciente, no su DNI, su
+        // teléfono ni sus documentos y actividades.
+        if (!Auth::veTodoElCentro() && !Auth::puede('practicantes.editar')) {
+            $publico = array_flip(['id', 'name', 'weeklySchedule', 'active']);
+            $salida = array_map(static fn(array $p): array => array_intersect_key($p, $publico), $salida);
+        }
         return $salida;
     }
 

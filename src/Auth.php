@@ -337,6 +337,12 @@ final class Auth
             [$usuarioId]
         ) ?? [];
         $u['debeCambiarClave'] = (int) ($u['debe_cambiar_clave'] ?? 0) === 1;
+        // Con qué ficha de profesional se corresponde (su `id` en el panel es
+        // el uid de la persona). Sin esto el panel no sabía cuál de las
+        // fichas era la suya, y no podía mostrarle solo SU colegiatura.
+        $u['persona_uid'] = isset($u['persona_id'])
+            ? (string) (Database::valor('SELECT uid FROM personas WHERE id = ?', [(int) $u['persona_id']]) ?? '')
+            : '';
         $u['roles'] = array_column(Database::todos(
             'SELECT r.clave FROM usuario_roles ur JOIN roles r ON r.id = ur.rol_id WHERE ur.usuario_id = ?',
             [$usuarioId]

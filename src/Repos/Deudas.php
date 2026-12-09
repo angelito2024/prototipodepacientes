@@ -25,14 +25,29 @@ final class Deudas
      *
      * @param list<array{id:string, deuda:float|int|string, saldo:float|int|string}> $lista
      */
-    public static function publicar(array $lista): int
+    public static function publicar(array $lista, ?array $citasPagadas = null): int
     {
         if (!Auth::veTodoElCentro()) {
             throw new RuntimeException('Solo quien ve todo el centro puede publicar las deudas.');
         }
         $mapa = \Centro\Repositorio::mapaPersonas('pacientes');
         $n = 0;
-        Database::transaccion(static function () use ($lista, $mapa, &$n): void {
+        Database::transaccion(static function () use ($lista, $mapa, &$n, $citasPagadas): void {
+            // Qué citas están pagadas (db/47): solo sí o no, para que la
+            // profesional las vea en verde o en rojo. Null = un panel viejo
+            // que no lo manda; entonces no se toca lo publicado.
+            if ($citasPagadas !== null) {
+                Database::query('DELETE FROM cita_pagada');
+                $uids = array_values(array_unique(array_filter(array_map('strval', $citasPagadas))));
+                foreach (array_chunk($uids, 200) as $tanda) {
+                    $marcas = implode(',', array_fill(0, count($tanda), '?'));
+                    Database::query(
+                        "INSERT IGNORE INTO cita_pagada (cita_id)
+                         SELECT id FROM citas WHERE uid IN ($marcas) AND eliminado_en IS NULL",
+                        $tanda
+                    );
+                }
+            }
             Database::query('DELETE FROM paciente_deuda');
             foreach ($lista as $f) {
                 $pid = $mapa[(string) ($f['id'] ?? '')] ?? null;
@@ -74,9 +89,17 @@ final class Deudas
                 'calculadoEn' => (string) $f['calculado_en']]
                 + ($veTodo ? ['saldo' => (float) $f['saldo']] : []);
         }
+        // Las citas pagadas que esta persona puede ver: la profesional, las
+        // suyas. Solo el uid: verde o rojo, nunca el monto.
+        $pagadas = array_map(static fn(array $f): string => (string) $f['uid'], Database::todos(
+            'SELECT c.uid FROM cita_pagada cp JOIN citas c ON c.id = cp.cita_id
+              WHERE c.eliminado_en IS NULL AND (? = 1 OR c.profesional_id = ?)',
+            [$veTodo ? 1 : 0, Auth::personaId() ?? -1]
+        ));
         return [
-            'deudas'      => $out,
-            'calculadoEn' => Database::valor('SELECT MAX(calculado_en) FROM paciente_deuda'),
+            'deudas'       => $out,
+            'citasPagadas' => $pagadas,
+            'calculadoEn'  => Database::valor('SELECT MAX(calculado_en) FROM paciente_deuda'),
         ];
     }
 

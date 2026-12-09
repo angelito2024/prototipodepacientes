@@ -47,7 +47,7 @@ final class Citas extends Repositorio
             "SELECT c.uid, c.codigo_atencion, c.inicio, c.duracion_min, c.modalidad, c.estado,
                     c.enlace, c.direccion, c.referencia,
                     c.recordatorio_enviado, c.cuenta_sesion, c.tipo_sesion,
-                    c.tipo_paciente,
+                    c.tipo_paciente, c.referido_por, c.observacion,
                     pac.uid AS paciente_uid, pro.uid AS profesional_uid,
                     pro.id AS profesional_persona_id,
                     CASE WHEN co.descripcion IS NULL OR co.descripcion = ''
@@ -168,6 +168,10 @@ final class Citas extends Repositorio
                 // Vacío quiere decir «no se anotó»: ahí el panel lo deduce
                 // de las citas que esa persona ya tuvo.
                 'tipoPaciente'   => (string) ($f['tipo_paciente'] ?? ''),
+                // Quién lo mandó (un colegio del convenio, otro paciente…) y
+                // una observación libre. Ver db/48.
+                'referidoPor'    => (string) ($f['referido_por'] ?? ''),
+                'observacion'    => (string) ($f['observacion'] ?? ''),
             ];
         }
         return $salida;
@@ -257,8 +261,8 @@ final class Citas extends Repositorio
                     (uid, paciente_id, profesional_id, paquete_id, inicio, duracion_min,
                      modalidad, consultorio_id, enlace, direccion, referencia, estado,
                      recordatorio_enviado, cuenta_sesion, tipo_sesion,
-                     tipo_paciente, eliminado_en)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)
+                     tipo_paciente, referido_por, observacion, eliminado_en)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)
                  ON DUPLICATE KEY UPDATE
                     paciente_id=VALUES(paciente_id), profesional_id=VALUES(profesional_id),
                     paquete_id=VALUES(paquete_id), inicio=VALUES(inicio),
@@ -269,6 +273,7 @@ final class Citas extends Repositorio
                     recordatorio_enviado=VALUES(recordatorio_enviado),
                     cuenta_sesion=VALUES(cuenta_sesion), tipo_sesion=VALUES(tipo_sesion),
                     tipo_paciente=VALUES(tipo_paciente),
+                    referido_por=VALUES(referido_por), observacion=VALUES(observacion),
                     eliminado_en=NULL',
                 [
                     $uid,
@@ -288,6 +293,8 @@ final class Citas extends Repositorio
                     self::enum($item['tipoSesion'] ?? null, self::TIPOS_SESION, 'Terapia'),
                     in_array($item['tipoPaciente'] ?? '', self::TIPOS_PACIENTE, true)
                         ? $item['tipoPaciente'] : null,
+                    self::nz(mb_substr(trim((string) ($item['referidoPor'] ?? '')), 0, 150)),
+                    self::nz(mb_substr(trim((string) ($item['observacion'] ?? '')), 0, 500)),
                 ]
             );
 
