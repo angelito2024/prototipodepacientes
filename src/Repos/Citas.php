@@ -224,7 +224,7 @@ final class Citas extends Repositorio
             $estado = self::enum($item['status'] ?? null, self::ESTADOS, 'Programada');
             $pacienteId = $pacientes[$pacUid];
             $previa = Database::uno(
-                'SELECT estado, profesional_id FROM citas WHERE uid = ?', [$uid]
+                'SELECT estado, profesional_id, inicio, modalidad FROM citas WHERE uid = ?', [$uid]
             );
 
             if (!$veTodo) {
@@ -252,6 +252,31 @@ final class Citas extends Repositorio
                         'Esta atención no se guardó: el paciente tiene un saldo pendiente '
                       . 'y hace falta el código de administración para atenderlo.'
                     );
+                }
+            }
+            // Lo que el profesional atiende en otro consultorio ocupa su hora,
+            // y entre un sitio y otro necesita tiempo para llegar. Solo en lo
+            // que está por venir y es nuevo o cambió: cargar lo que ya pasó
+            // sigue siendo posible, y una cita vieja encimada no bloquea los
+            // demás guardados.
+            $inicioCita = $fecha . ' ' . ($hora ?? '00:00') . ':00';
+            $modCita = self::enum($item['modality'] ?? null, self::MODALIDADES, 'Presencial');
+            $cambio = $previa === null
+                || (string) $previa['inicio'] !== $inicioCita
+                || (int) $previa['profesional_id'] !== (int) $profesionales[$profUid]
+                || (string) $previa['modalidad'] !== $modCita
+                || in_array($previa['estado'], ['Cancelada', 'Reprogramada'], true);
+            if ($hora !== null && $cambio
+                && !in_array($estado, ['Cancelada', 'Reprogramada', 'Completada', 'No asistió'], true)
+                && (int) Database::valor('SELECT ? >= NOW()', [$inicioCita]) === 1) {
+                $motivo = AtencionesExternas::impideCita(
+                    (int) $profesionales[$profUid], $inicioCita, 60, $modCita
+                );
+                if ($motivo !== null) {
+                    throw new \Centro\AvisoAlUsuario(sprintf(
+                        'No se guardó la cita del %s a las %s: %s. Elija otra hora.',
+                        implode('/', array_reverse(explode('-', $fecha))), $hora, $motivo
+                    ));
                 }
             }
             $uids[] = $uid;

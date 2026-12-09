@@ -3616,6 +3616,37 @@ function externasQueOcupan(profId, fecha){
     && x.id !== externaPorMover);
 }
 function durExterna(x){ return Math.max(10, Number(x.duracion) || 60); }
+
+/* Lo de otros consultorios se anota para una sola cosa: que la agenda de
+   la profesional no se cruce y le dé TIEMPO de llegar. No basta con que
+   las horas no se pisen: si sale de Creciendo Juntos a las 10:00 no puede
+   empezar en MAGUSA a las 10:00. Entre dos lugares físicos distintos se
+   deja MINUTOS_DE_TRASLADO; lo virtual no pide traslado (se conecta desde
+   donde esté), y dos atenciones en el mismo sitio tampoco. El servidor
+   aplica el mismo margen (AtencionesExternas::MINUTOS_DE_TRASLADO). */
+const MINUTOS_DE_TRASLADO = 30;
+const MODALIDADES_FISICAS = ['Presencial', 'Domicilio', 'Colegio'];
+function lugarDeCita(a){ return (a.modality || 'Presencial') === 'Presencial' ? 'MAGUSA' : 'fuera-' + (a.id || 'nueva'); }
+function lugarDeExterna(x){ return (x.modality || 'Presencial') === 'Domicilio' ? 'fuera-' + (x.id || 'nueva') : (x.consultorio || ''); }
+/* 'cruce' si las horas se pisan, 'traslado' si no se pisan pero no da
+   tiempo de llegar de un lugar al otro, '' si no hay problema. */
+function choqueConMargen(ini, dur, mod, lugar, oIni, oDur, oMod, oLugar){
+  if(oIni < ini + dur && oIni + oDur > ini) return 'cruce';
+  const fisico = m => MODALIDADES_FISICAS.includes(m || 'Presencial');
+  if(!fisico(mod) || !fisico(oMod) || lugar === oLugar) return '';
+  const m = MINUTOS_DE_TRASLADO;
+  return (oIni < ini + dur + m && oIni + oDur + m > ini) ? 'traslado' : '';
+}
+/* Lo de afuera de ese profesional que no deja agendar [ini, ini+dur) en
+   esa modalidad: o se pisa, o no le da tiempo de llegar. */
+function externaQueImpide(profId, fecha, ini, dur, mod){
+  for(const x of externasQueOcupan(profId, fecha)){
+    const t = choqueConMargen(ini, dur, mod, lugarDeCita({modality: mod}), minutosDeHora(x.time), durExterna(x), x.modality, lugarDeExterna(x));
+    if(t) return {x, tipo: t};
+  }
+  return null;
+}
+function modalidadDelFormularioDeCita(){ return (document.getElementById('af_modality') || {}).value || 'Presencial'; }
 function rangoHoras(hora, dur){ return `${hora}–${horaDeMinutos(minutosDeHora(hora) + dur)}`; }
 
 /* Lo que esa profesional ya tiene ese día, aquí y afuera, para que vea
@@ -3625,9 +3656,9 @@ function ocupadoDelDia(fecha, sinUid){
   const dur = duracionSesionMin();
   const aqui = (DB.appointments || []).filter(a => a.professionalId === yo.id && a.date === fecha
       && a.status !== 'Cancelada' && a.status !== 'Reprogramada' && a.id !== citaPorMover)
-    .map(a => ({hora: a.time, dur, donde: 'MAGUSA'}));
+    .map(a => ({hora: a.time, dur, donde: 'MAGUSA', mod: a.modality, lugar: lugarDeCita(a)}));
   const afuera = externasQueOcupan(yo.id, fecha).filter(x => x.id !== sinUid)
-    .map(x => ({hora: x.time, dur: durExterna(x), donde: x.consultorio}));
+    .map(x => ({hora: x.time, dur: durExterna(x), donde: x.consultorio, mod: x.modality, lugar: lugarDeExterna(x)}));
   return [...aqui, ...afuera].filter(o => o.hora)
     .sort((a, b) => String(a.hora).localeCompare(String(b.hora)));
 }
@@ -3635,12 +3666,18 @@ function ocupadoDelDia(fecha, sinUid){
 /* ¿Choca con algo? Devuelve el texto del choque o ''. El servidor lo
    vuelve a comprobar: esto es para avisar antes, no el candado. */
 function cruceDeExterna(fecha, hora, dur, sinUid){
-  const ini = minutosDeHora(hora), fin = ini + dur;
-  const choque = ocupadoDelDia(fecha, sinUid).find(o => {
-    const oi = minutosDeHora(o.hora); return oi < fin && oi + o.dur > ini;
-  });
-  return choque ? `Ese día a las ${choque.hora} ya tienes una atención en ${choque.donde} `
-    + `(${rangoHoras(choque.hora, choque.dur)}).` : '';
+  const ini = minutosDeHora(hora);
+  const mod = (document.getElementById('ex_modalidad') || {}).value || 'Presencial';
+  const lugar = lugarDeExterna({modality: mod, consultorio: (document.getElementById('ex_consultorio') || {}).value || '', id: sinUid || 'nueva'});
+  let tipo = '';
+  const choque = ocupadoDelDia(fecha, sinUid).find(o =>
+    (tipo = choqueConMargen(ini, dur, mod, lugar, minutosDeHora(o.hora), o.dur, o.mod, o.lugar)));
+  if(!choque) return '';
+  const donde = choque.donde === 'MAGUSA' ? 'MAGUSA' : nombreCortoDeConsultorio(choque.donde);
+  return tipo === 'cruce'
+    ? `Ese día a las ${choque.hora} ya tienes una atención en ${donde} (${rangoHoras(choque.hora, choque.dur)}).`
+    : `Ese día tienes atención en ${donde} de ${rangoHoras(choque.hora, choque.dur)}: no da tiempo de llegar `
+      + `(se dejan ${MINUTOS_DE_TRASLADO} minutos de traslado entre un consultorio y otro).`;
 }
 
 /* Lo que tiene que atender afuera en los próximos días. Va en Alertas
@@ -5025,6 +5062,7 @@ function grupoDeEdad(p){
    aparte. De los otros consultorios llega a administración solo la hora
    ocupada, el lugar y la modalidad: ahí se cuentan atenciones y horas,
    nunca paciente ni plata. */
+const MODALIDADES_DE_LUGAR = ['Virtual', 'Domicilio', 'Colegio'];   // van al final, después de las salas
 function citaDelCentroAtendida(a){ return a && !a.ajena && a.status === 'Completada'; }
 function agruparAtenciones(lista, clave, valor){
   const m = new Map();
@@ -5100,27 +5138,25 @@ function viewEstadisticas(){
   const porTipo = agruparAtenciones(dadas, etiquetaTipo, valor);
   const porSala = agruparAtenciones(dadas, a => a.modality === 'Presencial' ? (a.room || 'Presencial sin sala') : (a.modality || 'Sin dato'), valor);
 
-  // ---- Profesional × lugar: MAGUSA por modalidad y cada consultorio de afuera.
-  const externas = (DB.atencionesExternas || []).filter(x => en(x.date) && x.status !== 'Cancelada'
-    && (x.status === 'Atendida' || (x.date || '') < hoy));
-  const nombreDeFuera = x => x.consultorio || CONSULTORIO_EXTERNO_POR_DEFECTO;
-  const lugarDe = a => `MAGUSA · ${a.modality || 'Sin dato'}`;
-  const lugares = [...new Set([...dadas.map(lugarDe), ...externas.map(nombreDeFuera)])]
-    .sort((a, b) => (a.startsWith('MAGUSA') ? 0 : 1) - (b.startsWith('MAGUSA') ? 0 : 1) || a.localeCompare(b));
+  // ---- Profesional × consultorio de MAGUSA (cada sala, virtual y a domicilio).
+  // Lo que se anota de otros consultorios de otras empresas NO entra aquí:
+  // se registra solo para que la agenda no se cruce y dé tiempo de llegar,
+  // no es producción del centro.
+  const lugarDe = a => a.modality === 'Presencial' ? (a.room || 'Presencial sin sala') : (a.modality || 'Sin dato');
+  const lugares = [...new Set(dadas.map(lugarDe))]
+    .sort((a, b) => (MODALIDADES_DE_LUGAR.indexOf(a) - MODALIDADES_DE_LUGAR.indexOf(b)) || a.localeCompare(b));
   const matriz = DB.professionals.map(pr => {
     const suyas = dadas.filter(a => a.professionalId === pr.id);
-    const fuera = externas.filter(x => x.professionalId === pr.id);
     const celdas = {};
     lugares.forEach(l => celdas[l] = {n: 0, min: 0});
     suyas.forEach(a => { const c = celdas[lugarDe(a)]; c.n++; c.min += minSesion; });
-    fuera.forEach(x => { const c = celdas[nombreDeFuera(x)]; c.n++; c.min += durExterna(x); });
     const citasSuyas = citas.filter(a => a.professionalId === pr.id);
-    return {pr, celdas, n: suyas.length, fuera: fuera.length,
+    return {pr, celdas, n: suyas.length,
       pacientes: new Set(suyas.map(a => a.patientId)).size,
       horas: suyas.length * minSesion / 60,
       noVino: citasSuyas.filter(a => a.status === 'No asistió').length,
       valor: suyas.reduce((s, a) => s + valor(a), 0)};
-  }).filter(f => f.n || f.fuera || f.noVino).sort((a, b) => b.n - a.n);
+  }).filter(f => f.n || f.noVino).sort((a, b) => b.n - a.n);
   const maxCelda = Math.max(1, ...matriz.flatMap(f => lugares.map(l => f.celdas[l].n)));
   const celda = c => c.n
     ? `<td style="background:color-mix(in srgb, var(--primary) ${Math.round(8 + 50 * c.n / maxCelda)}%, transparent)">
@@ -5204,8 +5240,6 @@ function viewEstadisticas(){
     lecturas.push(e1.empate ? `Se atiende por igual a <b>${esc(e1.k.replace(/ \([^)]*\)/g, '').toLowerCase())}</b>.`
       : `Se atiende sobre todo a <b>${esc(e1.k.replace(/ \([^)]*\)/g, '').toLowerCase())}</b> (${pctEst(e1.n, total)}).`);
     if(matriz.length > 1) lecturas.push(`<b>${esc(matriz[0].pr.name)}</b> es quien más atiende en MAGUSA: ${matriz[0].n} atenciones (${pctEst(matriz[0].n, total)}).`);
-    const fueraTot = externas.length;
-    if(fueraTot) lecturas.push(`Además, el equipo hizo <b>${fueraTot}</b> ${fueraTot === 1 ? 'atención' : 'atenciones'} en otros consultorios: horas que no se produjeron aquí.`);
     const tasaNV = (noVino.length) / (total + noVino.length);
     if(tasaNV >= 0.15) lecturas.push(`<b>${pctEst(noVino.length, total + noVino.length)}</b> de las citas fueron «no vino»: vale la pena reforzar el recordatorio o pedir adelanto para reservar.`);
     if(pico.n) lecturas.push(`El momento más pedido es el <b>${pico.txt}</b>: si hay que sumar horas o consultorio, es ahí.`);
@@ -5248,14 +5282,14 @@ function viewEstadisticas(){
         <tr><th>Profesional</th>${lugares.map(l => `<th>${esc(l)}</th>`).join('')}<th>Total</th>
           <th>Pacientes</th><th>No vinieron</th>${conDinero ? '<th>Ingreso generado en MAGUSA</th>' : ''}</tr>
         ${matriz.length ? matriz.map(f => `<tr><td><b>${esc(f.pr.name)}</b></td>${lugares.map(l => celda(f.celdas[l])).join('')}
-          <td><b>${f.n + f.fuera}</b> <span class="sub">${pctEst(f.n + f.fuera, totalTodo)}</span></td>
+          <td><b>${f.n}</b> <span class="sub">${pctEst(f.n, totalTodo)}</span></td>
           <td>${f.pacientes}</td><td>${f.noVino}${f.noVino ? ` <span class="sub">${pctEst(f.noVino, f.n + f.noVino)}</span>` : ''}</td>
           ${conDinero ? `<td>${fmtSoles(f.valor)} <span class="sub">${pctEst(f.valor, valorTotal)}</span></td>` : ''}</tr>`).join('')
           + `<tr><td><b>Total</b></td>${lugares.map(l => `<td><b>${totalLugar(l)}</b> <span class="sub">${pctEst(totalLugar(l), totalTodo)}</span></td>`).join('')}
              <td><b>${totalTodo}</b></td><td></td><td></td>${conDinero ? `<td><b>${fmtSoles(valorTotal)}</b></td>` : ''}</tr>`
           : `<tr><td colspan="${lugares.length + (conDinero ? 5 : 4)}" class="hint">Sin atenciones en el período.</td></tr>`}
       </table></div>
-      <p class="hint">De los otros consultorios solo llega la hora ocupada: se cuentan atenciones y horas, sin pacientes ni montos.</p></div>
+      <p class="hint">Solo atenciones de MAGUSA. Lo anotado en otros consultorios no es producción del centro: sirve para que la agenda no se cruce.</p></div>
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px">
       ${cuadroDeServicio('¿Presencial, virtual o a domicilio?', porModalidad, conDinero)}
@@ -5318,7 +5352,6 @@ function estadisticasEnResumen(){
   const mod = top(a => a.modality || 'Sin dato');
   const edad = top(a => grupoDeEdad(DB.patients.find(p => p.id === a.patientId)).g);
   const prof = top(a => findName(DB.professionals, a.professionalId) || '—');
-  const fuera = (DB.atencionesExternas || []).filter(x => (x.date || '') >= desde && (x.date || '') <= hasta && x.status !== 'Cancelada').length;
   const n = dadas.length, p = x => Math.round(x.n * 100 / n) + '%';
   return `<div class="card" style="margin-bottom:16px;cursor:pointer" onclick="currentTab='estadisticas'; renderTabs(); renderPanel();">
     <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
@@ -5328,7 +5361,6 @@ function estadisticasEnResumen(){
       <div class="kpi"><div class="num" style="font-size:20px">${esc(mod.k)}</div><div class="label">Modalidad más pedida · ${p(mod)}</div></div>
       <div class="kpi"><div class="num" style="font-size:20px">${esc(edad.k.replace(/ \([^)]*\)/g, ''))}</div><div class="label">A quién se atiende más · ${p(edad)}</div></div>
       <div class="kpi"><div class="num" style="font-size:20px">${esc(prof.filas.map(f => nombreDePila(f.k)).join(' y '))}</div><div class="label">${prof.empate ? 'Empatan en atenciones' : 'Quien más atiende'} · ${prof.n}</div></div>
-      ${fuera ? `<div class="kpi"><div class="num">${fuera}</div><div class="label">Atenciones del equipo en otros consultorios</div></div>` : ''}
     </div></div>`;
 }
 
@@ -10968,13 +11000,15 @@ function huecosLibres(profId, desde, hasta){
       .filter(a => a.professionalId === profId && a.date === fecha && a.status !== 'Cancelada')
       .map(a => ({ini: minutosDeHora(a.time), dur}))
       // y lo que atiende en otro consultorio, con su propia duración
-      .concat(externasQueOcupan(profId, fecha).map(x => ({ini: minutosDeHora(x.time), dur: durExterna(x)})));
+      .concat(externasQueOcupan(profId, fecha).map(x => ({ini: minutosDeHora(x.time), dur: durExterna(x),
+        // con su margen de traslado si es en otro sitio físico
+        margen: MODALIDADES_FISICAS.includes(x.modality || 'Presencial') ? MINUTOS_DE_TRASLADO : 0})));
 
     const libres = [];
     const fin = minutosDeHora(h.end);
     for(let m = minutosDeHora(h.start); m + dur <= fin; m += dur){
       if(fecha === hoy && m < ahoraMin) continue;
-      if(ocupadas.some(o => o.ini < m + dur && o.ini + o.dur > m)) continue;
+      if(ocupadas.some(o => o.ini < m + dur + (o.margen || 0) && o.ini + o.dur + (o.margen || 0) > m)) continue;
       libres.push(horaDeMinutos(m));
     }
     if(libres.length) dias.push({fecha, horas: libres, nota: h.note, excepcion: !!h.isException});
@@ -11728,11 +11762,16 @@ function conflictosDeCita(cita){
   // hora: no puede estar aquí y allá a la vez (db/44).
   if(professionalId){
     externasQueOcupan(professionalId, date).forEach(x=>{
-      const xIni = minutosDeHora(x.time), xFin = xIni + durExterna(x);
-      if(xIni < fin && xFin > ini){
+      const tipo = choqueConMargen(ini, dur, modality, lugarDeCita({modality, id}),
+        minutosDeHora(x.time), durExterna(x), x.modality, lugarDeExterna(x));
+      const rango = `${x.time} a ${horaDeMinutos(minutosDeHora(x.time) + durExterna(x))}`;
+      if(tipo === 'cruce'){
         conflictos.push(`${findName(DB.professionals, professionalId)} está atendiendo en `
-          + `${nombreCortoDeConsultorio(x.consultorio)} de ${x.time} a `
-          + `${horaDeMinutos(minutosDeHora(x.time) + durExterna(x))}.`);
+          + `${nombreCortoDeConsultorio(x.consultorio)} de ${rango}.`);
+      } else if(tipo === 'traslado'){
+        conflictos.push(`${findName(DB.professionals, professionalId)} atiende en `
+          + `${nombreCortoDeConsultorio(x.consultorio)} de ${rango}: no le da tiempo de llegar `
+          + `(se dejan ${MINUTOS_DE_TRASLADO} minutos de traslado entre un consultorio y otro).`);
       }
     });
   }
@@ -11808,10 +11847,7 @@ function horasLibresDe(profId, fecha, sala){
     const choca = ocupadas.some(a => {
       const aIni = minutosDeHora(a.time), aFin = aIni + dur;
       return aIni < m + dur && aFin > m;
-    }) || afuera.some(x => {
-      const xIni = minutosDeHora(x.time);
-      return xIni < m + dur && xIni + durExterna(x) > m;
-    });
+    }) || !!externaQueImpide(profId, fecha, m, dur, modalidadDelFormularioDeCita());
     if(!choca) libres.push(horaDeMinutos(m));
   }
   return {libres, horario: `${sched.start} – ${sched.end}`, ocupadas: ocupadas.length + afuera.length};
@@ -31703,7 +31739,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-09o · estadísticas: ingreso, profesional por consultorio, tendencia y más';
+const PANEL_VERSION = 'v2026-12-09p · otros consultorios: solo para no cruzar la agenda, con tiempo de traslado';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'
