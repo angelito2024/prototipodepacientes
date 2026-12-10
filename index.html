@@ -3,6 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- El panel tiene historias clínicas detrás de una clave: no tiene nada que
+     hacer en Google. Al centro se le encuentra por su página web, no por aquí. -->
+<meta name="robots" content="noindex, nofollow">
 <!-- El navegador no debe guardar copia de esta pantalla: si lo hace, después
      de una mejora se sigue viendo la versión vieja y parece que el arreglo no
      se aplicó. Los datos vienen de la base, no de aquí, así que no hay nada
@@ -1023,6 +1026,10 @@
         <span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/></svg></span>
         Registrar paciente <span class="kbd">Alt+P</span>
       </button>
+      <button class="quickfab-item" role="menuitem" id="quickFabSillas" onclick="quickNewSillas()">
+        <span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 3.5v8.5h9V3.5"/><path d="M5.5 12h13v2.8h-13z"/><path d="M7 14.8v5.7M17 14.8v5.7M7.5 7.5h9"/></svg></span>
+        Pedido de sillas
+      </button>
       <button class="quickfab-item" role="menuitem" onclick="quickNewTaller()">
         <span class="navicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.4" cy="8.6" r="2.7"/><circle cx="16.2" cy="9.8" r="2.2"/><path d="M3 19c0-2.8 2.4-4.4 5.4-4.4s5.4 1.6 5.4 4.4"/><path d="M15.4 14.8c2.7.2 4.6 1.7 4.6 4.2"/></svg></span>
         Registrar taller <span class="kbd">Alt+T</span>
@@ -1466,6 +1473,7 @@
   <div class="receiptCard">
     <div id="receiptContent"></div>
     <div class="receiptActions" style="flex-wrap:wrap">
+      <button class="btn" id="reciboCompartir" style="display:none" onclick="compartirReciboPDF(this)">📤 Enviar el PDF (WhatsApp…)</button>
       <button class="btn" onclick="downloadReceiptPDF(this)">Descargar PDF</button>
       <button class="btn secondary" id="reciboPdfWhatsApp" style="display:none"
               onclick="pdfYLuegoWhatsApp(this)">PDF + abrir WhatsApp</button>
@@ -2371,6 +2379,7 @@ async function exportBackupJSON(){
        familia y que prueba respondio cada paciente. */
     materiales: DB.materiales, materialEntregas: DB.materialEntregas,
     pruebas: DB.pruebas, pruebaAplicaciones: DB.pruebaAplicaciones,
+    alquilerSillas: DB.alquilerSillas,
     /* Los adjuntos NO van aca: son archivos en disco y un dibujo
        escaneado en base64 reventaria el JSON. Van en el zip del respaldo
        nocturno, y la pantalla lo dice en vez de dejarlo suponer. */
@@ -2429,6 +2438,12 @@ async function importBackupFile(event){
       setColl('talleres', DB.talleres),
       setColl('personalEntries', DB.personalEntries), setColl('personalConfig', DB.personalConfig),
     ];
+    // Igual que los materiales: si el archivo es de antes de las sillas,
+    // los pedidos que ya están cargados no se tocan.
+    if(data.alquilerSillas && Array.isArray(data.alquilerSillas.pedidos) && data.alquilerSillas.pedidos.length){
+      DB.alquilerSillas = data.alquilerSillas;
+      saves.push(setColl('alquilerSillas', DB.alquilerSillas));
+    }
     if(data.historias){
       for(const patientId in data.historias){
         saves.push(setColl('historia_'+patientId, data.historias[patientId]));
@@ -2469,7 +2484,9 @@ let DB = {
   //   practicanteInvitaciones  los enlaces para que un practicante llene su ficha
   practicanteInvitaciones:[],
   //   atencionesExternas  lo que una profesional atiende en otro consultorio (db/44)
-  atencionesExternas:[]
+  atencionesExternas:[],
+  //   alquilerSillas  los pedidos de alquiler de sillas y cuántas tiene el centro (db/49)
+  alquilerSillas:{stock:70, precioSugerido:null, pedidos:[]}
 };
 let currentTab = 'resumen';
 let currentHistoryPatientId = null;
@@ -2723,6 +2740,8 @@ async function loadAll(){
   // Lo que la profesional atiende en otro consultorio: ocupa su hora
   // aunque no sea un paciente del centro (db/44).
   DB.atencionesExternas = puedo('citas.ver') ? await getColl('atencionesExternas', []) : [];
+  // El alquiler de sillas (db/49): es plata del centro, lo ve quien ve los pagos.
+  DB.alquilerSillas = (puedo('pagos.ver') && !SOLO_PERSONAL) ? await getColl('alquilerSillas', {stock:70, precioSugerido:null, pedidos:[]}) : {stock:70, precioSugerido:null, pedidos:[]};
   // Los planes que sugirieron las profesionales y esperan activación (db/46).
   await cargarPlanes();
   // Quién del equipo tiene acceso al sistema. Hace falta desde el arranque
@@ -2979,6 +2998,7 @@ const ICONS = {
   graficos:'<path d="M3.6 16.6 9 11.2l3.5 3.5 8-8"/><path d="M15.6 6.7h4.9v4.9"/>',
   ideas:'<path d="M9.4 18h5.2M10.4 21h3.2"/><path d="M12 3.2a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 1.9V16h5.2v-.1c0-.7.4-1.4 1-1.9A6 6 0 0 0 12 3.2z"/>',
   reportes:'<path d="M14.2 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V7.8z"/><path d="M14.2 3.5v4.3h4.3"/><path d="M9 16.6v-3.1M12 16.6v-5.2M15 16.6v-2"/>',
+  sillas:'<path d="M7.5 3.5v8.5h9V3.5"/><path d="M5.5 12h13v2.8h-13z"/><path d="M7 14.8v5.7M17 14.8v5.7M7.5 7.5h9"/>',
   personal:'<rect x="3.5" y="6.5" width="17" height="12" rx="2"/><path d="M3.5 10.5h17"/><circle cx="12" cy="14.5" r="1.6"/>',
 };
 function icon(name){
@@ -3080,6 +3100,7 @@ const PERMISO_DE_PESTANA = {
   accesos:       'usuarios.editar',
   tarifas:       'pagos.ver',
   pagos:         'pagos.ver',
+  sillas:        'pagos.ver',              // alquiler de sillas: plata del centro
   finanzas:      'finanzas.reportes',
   graficos:      'finanzas.reportes',
   ideas:         'finanzas.reportes',
@@ -3119,6 +3140,7 @@ function tabsPermitidas(lista){
     ? soyProfesionalConCuenta()
     : t.id === 'otroConsultorio' ? puedoUsarOtroConsultorio()
     : t.id === 'planes' ? puedoUsarPlanes()
+    : t.id === 'sillas' ? puedoUsarSillas()
     // Las estadísticas son del centro entero: solo quien lo ve entero.
     : t.id === 'estadisticas' ? puedoVerEstadisticas()
     : (soloLoSuyo && t.id === 'mensajes') ? false
@@ -4055,6 +4077,7 @@ const TABS = [
   {id:'accesos', label:'Accesos al sistema', group:'Equipo'},
   {id:'tarifas', label:'Tarifas', group:'Dinero'},
   {id:'pagos', label:'Pagos', group:'Dinero'},
+  {id:'sillas', label:'Alquiler de sillas', group:'Dinero'},
   {id:'finanzas', label:'Finanzas', group:'Dinero'},
   {id:'graficos', label:'Gráficos', group:'Dinero'},
   {id:'ideas', label:'Más ingresos', group:'Dinero'},
@@ -4082,7 +4105,9 @@ function pendingAlertCount(){
     // Los planes sugeridos que esperan a quien los activa.
     const planes = typeof puedoActivarPlanes==='function' && puedoActivarPlanes()
       ? planesPendientes().length : 0;
-    return citas + pagos + informes + pruebas + material + afuera + planes;
+    // Sillas que hay que llevar o recoger, y si faltan para algún día.
+    const sillas = typeof sillasParaAlertas==='function' ? sillasParaAlertas() : 0;
+    return citas + pagos + informes + pruebas + material + afuera + planes + sillas;
   }catch(e){ return 0; }
 }
 
@@ -4199,6 +4224,7 @@ function renderPanel(){
   // no, esa atención dejaría de contar como cruce sin que nadie lo sepa.
   if(currentTab !== 'citas') externaPorMover = null;
   if(currentTab !== 'otroConsultorio') citaPorMover = null;
+  if(currentTab !== 'sillas' && typeof sillaEnEdicion !== 'undefined'){ sillaEnEdicion = null; formSillasAbierto = false; }
   if(currentTab !== 'pacientes' && currentTab !== 'citas' && typeof citaEnEspera !== 'undefined') citaEnEspera = null;
   switch(currentTab){
     case 'resumen': p.innerHTML = viewResumen(); break;
@@ -4232,6 +4258,7 @@ function renderPanel(){
     case 'miFicha': p.innerHTML = viewMiFicha(); break;
     case 'otroConsultorio': p.innerHTML = viewOtroConsultorio(); pintarOcupadoExterna(); pintarLugarExterna(); break;
     case 'planes': p.innerHTML = viewPlanes(); break;
+    case 'sillas': p.innerHTML = viewSillas(); pintarFormularioSillas(); break;
     case 'mensajes': p.innerHTML = viewMensajesDelDia(); break;
   }
   markScrollableTables();
@@ -5338,7 +5365,8 @@ function viewEstadisticas(){
           ${dejaron.slice(0, 30).map(x => `<tr><td>${esc(x.p.name)}</td><td>${fmtFechaCorta(x.ultima)}</td>
             <td>${esc(findName(DB.professionals, x.p.professionalId) || '—')}</td></tr>`).join('')}</table></div></details>` : ''}
       </div>
-    </div>`;
+    </div>
+    ${estadisticasDeSillas(desde, hasta, rotulo)}`;
 }
 
 /* Lo esencial de las estadísticas, arriba en el Resumen de administración:
@@ -5363,6 +5391,960 @@ function estadisticasEnResumen(){
       <div class="kpi"><div class="num" style="font-size:20px">${esc(prof.filas.map(f => nombreDePila(f.k)).join(' y '))}</div><div class="label">${prof.empate ? 'Empatan en atenciones' : 'Quien más atiende'} · ${prof.n}</div></div>
     </div></div>`;
 }
+
+/* ===================== ALQUILER DE SILLAS (db/49) =====================
+
+   El centro alquila sus sillas para eventos. Es otro negocio con la misma
+   razón social, así que la proforma y el recibo salen con el nombre, el
+   RUC y el logo del centro.
+
+   Tres cosas que no se ven a simple vista:
+     · Una PROFORMA no separa sillas: es una cotización. Recién un pedido
+       Confirmado (o ya Entregado) cuenta contra las 70. Si no, cada
+       cotización que nadie aceptó dejaría al centro «sin sillas».
+     · Las sillas están afuera desde el día de entrega hasta el de recojo,
+       los dos incluidos. El cruce se mira día por día: dos eventos el
+       mismo sábado suman, aunque uno sea de mañana y otro de noche,
+       porque las sillas del primero recién vuelven al recogerlas.
+     · Pedir más de las que hay NO se impide: se avisa cuántas faltan y
+       en qué día, para conseguirlas a tiempo. Rechazar el pedido sería
+       perder la venta por algo que se resuelve alquilando a otro.
+   El total (cantidad × precio + movilidad) lo vuelve a calcular la base:
+   la proforma, el recibo y las estadísticas no pueden decir tres números
+   distintos del mismo pedido. */
+const SILLAS_DISTRITO = 'San Juan de Lurigancho';
+const SILLAS_ESTADOS = ['Proforma', 'Confirmado', 'Entregado', 'Devuelto', 'Cancelado'];
+const SILLAS_RESERVAN = ['Confirmado', 'Entregado'];
+const DIAS_AVISO_SILLAS = 2;            // hoy, mañana y pasado
+const VIGENCIA_PROFORMA_DIAS = 7;
+let sillaEnEdicion = null;              // uid del pedido abierto en el formulario
+let filtroSillas = 'proximos';          // proximos | pasados | cancelados | todos
+let dniSillasConsultado = '';
+// El formulario no se muestra de entrada: ocupaba media pantalla vacío y
+// tapaba la lista, que es lo que se viene a ver. Se abre con «+ Nuevo pedido»
+// (o el «+ Registrar» flotante) y con ✏️ Editar.
+let formSillasAbierto = false;
+
+function sillasData(){
+  const d = DB.alquilerSillas;
+  if(!d || typeof d !== 'object' || Array.isArray(d)) DB.alquilerSillas = {stock: 70, precioSugerido: null, pedidos: []};
+  if(!Array.isArray(DB.alquilerSillas.pedidos)) DB.alquilerSillas.pedidos = [];
+  return DB.alquilerSillas;
+}
+function pedidosDeSillas(){ return sillasData().pedidos; }
+function stockDeSillas(){
+  const n = Number(sillasData().stock);
+  return Number.isFinite(n) && n >= 0 ? n : 70;
+}
+function puedoUsarSillas(){ return !SOLO_PERSONAL && puedo('pagos.ver'); }
+function puedoEditarSillas(){ return puedo('pagos.registrar'); }
+function totalSillas(p){
+  return redondear(Number(p.cantidad || 0) * Number(p.precioUnitario || 0) + Number(p.costoMovilidad || 0));
+}
+function pagadoSillas(p){ return redondear((p.pagos || []).reduce((s, x) => s + Number(x.monto || 0), 0)); }
+function saldoSillas(p){ return p.estado === 'Cancelado' ? 0 : Math.max(0, redondear(totalSillas(p) - pagadoSillas(p))); }
+function codigoSillas(p){ return p.codigo || ('AS-' + String(p.id || '').slice(-6).toUpperCase()); }
+function fechaDeSillas(iso){ return iso ? tallerFechaLarga(iso) : ''; }
+
+/* Los días que las sillas están afuera, uno por uno. */
+function fechasEntre(desde, hasta){
+  const out = [];
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(desde || '')) return out;
+  const [y, m, d] = desde.split('-').map(Number);
+  const f = new Date(y, m - 1, d);
+  const fin = hasta && hasta >= desde ? hasta : desde;
+  while(fechaLocalISO(f) <= fin && out.length < 366){ out.push(fechaLocalISO(f)); f.setDate(f.getDate() + 1); }
+  return out;
+}
+function sillasReservadasEl(fecha, sinId){
+  return pedidosDeSillas().filter(p => p.id !== sinId && SILLAS_RESERVAN.includes(p.estado)
+      && p.fechaEntrega <= fecha && (p.fechaRecojo || p.fechaEntrega) >= fecha)
+    .reduce((s, p) => s + Number(p.cantidad || 0), 0);
+}
+/* Para un pedido (guardado o el que se está escribiendo): el peor día de
+   su período, cuántas hay comprometidas en otros pedidos ese día y
+   cuántas faltarían si este se confirma. */
+function disponibilidadDeSillas(p){
+  const stock = stockDeSillas();
+  let peor = {fecha: p.fechaEntrega, otras: 0};
+  fechasEntre(p.fechaEntrega, p.fechaRecojo).forEach(f => {
+    const o = sillasReservadasEl(f, p.id);
+    if(o > peor.otras) peor = {fecha: f, otras: o};
+  });
+  const usa = peor.otras + Number(p.cantidad || 0);
+  return {fecha: peor.fecha, otras: peor.otras, libres: Math.max(0, stock - peor.otras), faltan: Math.max(0, usa - stock), stock};
+}
+/* Los días que vienen en que lo confirmado pasa de las sillas propias. */
+function diasSinSillasSuficientes(){
+  const hoy = todayISO(), stock = stockDeSillas();
+  const dias = new Set();
+  pedidosDeSillas().filter(p => SILLAS_RESERVAN.includes(p.estado) && (p.fechaRecojo || p.fechaEntrega) >= hoy)
+    .forEach(p => fechasEntre(p.fechaEntrega < hoy ? hoy : p.fechaEntrega, p.fechaRecojo).forEach(f => dias.add(f)));
+  return [...dias].sort().map(f => ({fecha: f, total: sillasReservadasEl(f, null)}))
+    .filter(x => x.total > stock).map(x => ({...x, faltan: x.total - stock}));
+}
+
+/* Lo que hay que hacer con las sillas hoy y los próximos días: llevarlas,
+   recogerlas, y lo que se pasó sin marcar (si ayer tocaba recoger y sigue
+   «Entregado», o se recogieron y nadie lo anotó, o no se recogieron). */
+function movimientosDeSillas(){
+  const hoy = todayISO();
+  const hasta = fechaLocalISO(new Date(new Date().setDate(new Date().getDate() + DIAS_AVISO_SILLAS)));
+  const out = [];
+  pedidosDeSillas().forEach(p => {
+    if(p.estado === 'Confirmado' && p.fechaEntrega <= hasta)
+      out.push({p, tipo: 'entrega', fecha: p.fechaEntrega, hora: p.horaEntrega, atrasado: p.fechaEntrega < hoy});
+    if(p.estado === 'Entregado' && (p.fechaRecojo || p.fechaEntrega) <= hasta)
+      out.push({p, tipo: 'recojo', fecha: p.fechaRecojo, hora: p.horaRecojo, atrasado: p.fechaRecojo < hoy});
+  });
+  return out.sort((a, b) => (a.fecha + (a.hora || '')).localeCompare(b.fecha + (b.hora || '')));
+}
+function sillasParaAlertas(){
+  if(!puedoUsarSillas()) return 0;
+  return movimientosDeSillas().length + (diasSinSillasSuficientes().length ? 1 : 0);
+}
+
+/* Cómo llegar. Un enlace de Google Maps se abre tal cual; unas
+   coordenadas o una dirección se buscan en el mapa. Solo http(s): lo que
+   se pega en ese campo termina en un enlace que alguien va a tocar. */
+function mapaDeSillas(p){
+  const u = String(p.ubicacion || '').trim();
+  if(/^https?:\/\//i.test(u)) return u;
+  const q = u || [p.direccion, p.distrito || SILLAS_DISTRITO, 'Lima'].filter(Boolean).join(', ');
+  return p.direccion || u ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q) : '';
+}
+
+/* ---------------------------- mensajes ---------------------------- */
+/* Cortos y al grano: el cliente lo lee en el celular, de pie, y lo que
+   necesita es cuánto, cuándo, dónde y cómo pagar. La última línea empuja a
+   cerrar (las fechas se llenan, se separa con el pago): una proforma que
+   solo informa se queda en «lo voy a pensar». */
+function horaSillas(h){
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(h || ''));
+  if(!m) return h || '';
+  const hh = Number(m[1]);
+  return `${hh % 12 || 12}:${m[2]} ${hh < 12 ? 'am' : 'pm'}`;
+}
+/* «sáb 14 dic»: el día de la semana es lo que el cliente usa para
+   acordarse; el año sobra en un alquiler de este mes. */
+function fechaCortaSillas(iso){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return iso || '';
+  const [a, m, d] = iso.split('-').map(Number);
+  const f = new Date(a, m - 1, d);
+  const dias = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'];
+  return `${dias[f.getDay()]} ${d} ${meses[m - 1]}`;
+}
+function cuandoSillas(fecha, hora, enFrase){
+  return fechaCortaSillas(fecha) + (hora ? (enFrase ? ' a las ' : ', ') + horaSillas(hora) : '');
+}
+function lineaDeMovilidad(p){
+  if(p.entrega === 'Recoge') return 'Recojo en nuestro local';
+  return Number(p.costoMovilidad || 0) > 0
+    ? `Movilidad (llevado y recojo): ${fmtMoney(p.costoMovilidad)}`
+    : 'Movilidad (llevado y recojo): gratis';
+}
+function lugarDeSillasTexto(p){
+  if(p.entrega === 'Recoge'){
+    const ci = DB.centerInfo || DEFAULT_CENTER_INFO;
+    return ci.address ? `en nuestro local: ${ci.address}` : 'en nuestro local';
+  }
+  return [p.direccion, p.distrito].filter(Boolean).join(', ');
+}
+function periodoDeSillasTexto(p){
+  const e = cuandoSillas(p.fechaEntrega, p.horaEntrega);
+  if(p.fechaRecojo && p.fechaRecojo !== p.fechaEntrega)
+    return `${e} → recojo ${cuandoSillas(p.fechaRecojo, p.horaRecojo)}`;
+  return e + (p.horaRecojo ? ` → recojo ${horaSillas(p.horaRecojo)}` : '');
+}
+/* El nombre con que la gente conoce al centro, sin «S.A.C.». */
+function nombreParaSillas(){
+  const ci = DB.centerInfo || DEFAULT_CENTER_INFO;
+  return (ci.nombreComercial || '').trim() || nombreDelCentro();
+}
+/* Los medios de pago para el cliente de sillas: sin el código SWIFT (es
+   para transferencias desde el extranjero y aquí solo confunde) y sin el
+   cargo al lado del nombre —«(Gerente General)»—: al cliente le basta
+   saber a nombre de quién sale el Yape. Se quita aquí y no en Datos del
+   centro, donde los otros mensajes lo siguen usando. */
+function mediosDePagoSillas(){
+  return String((DB.centerInfo || {}).paymentMethods || '').split('\n')
+    .filter(l => l.trim() && !/swift/i.test(l))
+    .map(l => l.replace(/\s*[(\-–—,]\s*(gerente|administrador|director|representante|titular|propietario)[^)\n]*\)?\s*$/i, '').trim())
+    .join('\n');
+}
+function textoProformaSillas(p){
+  const sub = redondear(Number(p.cantidad || 0) * Number(p.precioUnitario || 0));
+  const lugar = lugarDeSillasTexto(p);
+  return `Hola ${nombreDePila(p.nombre)}, le saluda ${nombreParaSillas()}. Su proforma ${codigoSillas(p)}:\n\n`
+    + `• ${p.cantidad} sillas × ${fmtMoney(p.precioUnitario)} = ${fmtMoney(sub)}\n`
+    + `• ${lineaDeMovilidad(p)}\n`
+    + `*Total: ${fmtMoney(totalSillas(p))}*\n\n`
+    + `Fecha: ${periodoDeSillasTexto(p)}\n`
+    + (lugar ? `Lugar: ${lugar}\n` : '')
+    + (mediosDePagoSillas() ? `\nPago:\n${mediosDePagoSillas()}\n` : '')
+    + `\nSillas limpias y entrega puntual. Las fechas se separan rápido: confirme con su pago `
+    + `y le aseguramos las suyas. (Válida ${VIGENCIA_PROFORMA_DIAS} días.)`;
+}
+function textoRecordatorioSillas(m){
+  const p = m.p;
+  const saldo = saldoSillas(p);
+  const cuando = cuandoSillas(m.fecha, m.hora, true);
+  const cuerpo = m.tipo === 'entrega'
+    ? (p.entrega === 'Recoge'
+        ? `sus ${p.cantidad} sillas están listas para recoger el ${cuando}, ${lugarDeSillasTexto(p)}.`
+        : `el ${cuando} le llevamos sus ${p.cantidad} sillas a ${lugarDeSillasTexto(p)}.`)
+    : (p.entrega === 'Recoge'
+        ? `la devolución de las ${p.cantidad} sillas es el ${cuando} en nuestro local.`
+        : `el ${cuando} pasamos a recoger las ${p.cantidad} sillas.`);
+  return `Hola ${nombreDePila(p.nombre)}, le recordamos: ${cuerpo}`
+    + (saldo > 0 && m.tipo === 'entrega' ? ` Saldo: ${fmtMoney(saldo)}.` : '')
+    + (m.tipo === 'entrega' && p.entrega !== 'Recoge' && !p.ubicacion ? ' Envíenos su ubicación y llegamos puntual.' : '')
+    + ` ¡Gracias! — ${nombreParaSillas()}`;
+}
+function textoCancelacionSillas(p){
+  const pagado = pagadoSillas(p);
+  return `Hola ${nombreDePila(p.nombre)}, su pedido ${codigoSillas(p)} (${p.cantidad} sillas, `
+    + `${fechaCortaSillas(p.fechaEntrega)}) quedó cancelado.`
+    + (pagado > 0 ? ` Sobre su pago de ${fmtMoney(pagado)}, lo llamamos para coordinar.` : '')
+    + ` Cuando vuelva a necesitar sillas, aquí estamos. — ${nombreParaSillas()}`;
+}
+function textoPedirUbicacion(p){
+  return `Hola ${nombreDePila(p.nombre)}, ¿nos envía su ubicación por este chat? (Adjuntar → Ubicación). `
+    + `Así llegamos puntual con sus sillas. ¡Gracias! — ${nombreParaSillas()}`;
+}
+/* Si el pedido no tiene celular (o está mal escrito) no se queda en un
+   aviso: se pide el número, se abre el chat y el número queda guardado
+   en el pedido para la próxima. */
+async function abrirWaSillas(p, texto){
+  let wa = waLink(p.telefono, texto);
+  if(wa){ window.open(wa, '_blank', 'noopener'); return wa; }
+  const n = prompt((p.telefono ? `El celular «${p.telefono}» no es válido.` : 'Ese pedido no tiene celular.')
+    + ' Escribe el WhatsApp del cliente (9 dígitos):', p.telefono || '');
+  if(n === null) return '';
+  wa = waLink(n, texto);
+  if(!wa){ alert('Ese número no es válido: un celular tiene 9 dígitos.'); return ''; }
+  window.open(wa, '_blank', 'noopener');
+  if(p.id && pedidosDeSillas().some(x => x.id === p.id)){
+    const antes = sillasData().pedidos;
+    sillasData().pedidos = antes.map(x => x.id === p.id ? {...x, telefono: n.trim()} : x);
+    if(await guardarColeccionSillas()) showToast('Celular guardado en el pedido.');
+    else sillasData().pedidos = antes;
+  } else {
+    const c = document.getElementById('sl_telefono'); if(c) c.value = n.trim();
+  }
+  return wa;
+}
+function waSillas(id, cual, extra){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  const texto = cual === 'proforma' ? textoProformaSillas(p)
+    : cual === 'cancelacion' ? textoCancelacionSillas(p)
+    : cual === 'ubicacion' ? textoPedirUbicacion(p)
+    : textoRecordatorioSillas({p, tipo: extra || 'entrega',
+        fecha: extra === 'recojo' ? p.fechaRecojo : p.fechaEntrega,
+        hora: extra === 'recojo' ? p.horaRecojo : p.horaEntrega});
+  abrirWaSillas(p, texto);
+}
+
+/* ---------------------------- documentos ---------------------------- */
+/* Una sola hoja. Membrete en una franja (logo al lado, no encima), cliente
+   en dos renglones y el detalle en una tabla: lo que no ayuda a pagar o a
+   llegar no va. Los estilos van en el propio HTML porque la ventana del
+   recibo es la misma de los recibos de pacientes y no se quiere tocar su
+   aspecto. */
+const SL_TD = 'padding:4px 0;font-size:12.5px;border-bottom:1px dashed #d9e2dc';
+const SL_TOT = 'padding:7px 0 0;font-size:15px;font-weight:700;color:#24546C;border-top:2px solid #24546C';
+function filaSillas(a, b, estilo){
+  const st = estilo || SL_TD;
+  return `<tr><td style="${st}">${a}</td><td style="${st};text-align:right;font-weight:600">${b}</td></tr>`;
+}
+function membreteSillas(titulo, numero){
+  const ci = DB.centerInfo || DEFAULT_CENTER_INFO;
+  const contacto = [ci.phone ? 'Tel. ' + ci.phone : '', ci.address].filter(Boolean).map(esc).join(' · ');
+  return `
+    <table style="width:100%;border-collapse:collapse;margin:0 0 10px;border-bottom:2px solid #24546C">
+      <tr>
+        <td style="width:62px;padding:0 10px 8px 0;border:none;vertical-align:middle">
+          <img src="${CENTER_LOGO_DATA_URL}" alt="Logo" style="width:56px;height:auto;display:block"></td>
+        <td style="padding:0 0 8px;border:none;vertical-align:middle;text-align:left;font-weight:400">
+          <div style="font-size:15px;font-weight:700;color:#24546C">${esc(nombreParaSillas())}</div>
+          ${contacto ? `<div style="font-size:11px;color:#5B685F">${contacto}</div>` : ''}</td>
+        <td style="padding:0 0 8px;border:none;vertical-align:middle;text-align:right;white-space:nowrap">
+          <div style="font-size:12px;font-weight:700">${titulo}</div>
+          <div style="font-size:13px;font-weight:700;color:#24546C">${esc(numero)}</div></td>
+      </tr>
+    </table>`;
+}
+function filasClienteSillas(p){
+  const doc = p.documento ? `${String(p.documento).length === 11 ? 'RUC' : 'DNI'} ${esc(p.documento)}` : '';
+  const contacto = [p.telefono, p.correo].filter(Boolean).map(esc).join(' · ');
+  return `
+    <div style="font-size:12.5px;line-height:1.5;margin-bottom:8px">
+      <b>${esc(p.nombre)}</b>${doc ? ` · ${doc}` : ''}${contacto ? ` · ${contacto}` : ''}<br>
+      <b>Fecha:</b> ${esc(periodoDeSillasTexto(p))}<br>
+      <b>${p.entrega === 'Recoge' ? 'Recojo' : 'Entrega'}:</b> ${esc(lugarDeSillasTexto(p) || '—')}
+    </div>`;
+}
+function abrirDocSillas(html, wa, nombrePdf, pedidoId, texto){
+  document.getElementById('receiptContent').innerHTML = html;
+  const btn = document.getElementById('reciboWhatsApp');
+  const btnPdf = document.getElementById('reciboPdfWhatsApp');
+  const firmado = document.getElementById('reciboFirmado');
+  // Sin celular el botón NO desaparece —era justo lo que hacía parecer
+  // que la proforma «no se podía enviar»—: pide el número y abre el chat.
+  if(btn){
+    btn.style.display = '';
+    btn.href = wa || '#';
+    btn.textContent = wa ? 'Solo el texto por WhatsApp' : 'Enviar por WhatsApp (falta el celular)';
+    btn.onclick = wa ? null : async ev => {
+      ev.preventDefault();
+      const p = pedidosDeSillas().find(x => x.id === pedidoId); if(!p) return;
+      const nuevo = await abrirWaSillas(p, texto);
+      if(nuevo){
+        btn.href = nuevo; btn.onclick = null; btn.textContent = 'Solo el texto por WhatsApp';
+        window._reciboWaLink = nuevo; if(btnPdf) btnPdf.style.display = '';
+      }
+    };
+  }
+  if(btnPdf) btnPdf.style.display = wa ? '' : 'none';
+  if(firmado) firmado.style.display = 'none';
+  window._reciboWaLink = wa || '';
+  window._reciboNombrePdf = nombrePdf;
+  document.getElementById('receiptModal').classList.add('open');
+}
+function verProformaSillas(id){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  const sub = redondear(Number(p.cantidad || 0) * Number(p.precioUnitario || 0));
+  const emitida = p.creadoEn ? String(p.creadoEn).slice(0, 10) : todayISO();
+  const movil = p.entrega === 'Recoge' ? null
+    : Number(p.costoMovilidad || 0) > 0 ? fmtMoney(p.costoMovilidad) : 'Gratis';
+  const html = membreteSillas('PROFORMA · Alquiler de sillas', codigoSillas(p)) + `
+    <div style="font-size:11px;color:#5B685F;margin:-4px 0 6px">Emitida el ${esc(fmtFechaCorta(emitida))} · válida ${VIGENCIA_PROFORMA_DIAS} días</div>
+    ${filasClienteSillas(p)}
+    <table style="width:100%;border-collapse:collapse;margin:4px 0">
+      ${filaSillas(`${p.cantidad} sillas × ${fmtMoney(p.precioUnitario)}`, fmtMoney(sub))}
+      ${movil ? filaSillas('Movilidad (llevado y recojo)', movil) : ''}
+      ${filaSillas('Total a pagar', fmtMoney(totalSillas(p)), SL_TOT)}
+    </table>
+    <div style="font-size:10.5px;color:#5B685F;text-transform:uppercase">Son: ${numeroALetras(totalSillas(p))}</div>
+    ${mediosDePagoSillas() ? `<div style="font-size:12px;margin-top:10px;white-space:pre-line"><b>Pago:</b>\n${esc(mediosDePagoSillas())}</div>` : ''}
+    ${p.observacion ? `<div style="font-size:12px;margin-top:6px"><b>Obs.:</b> ${esc(p.observacion)}</div>` : ''}
+    <div style="margin-top:12px;padding:8px 10px;border-radius:6px;background:#EEF4F6;font-size:12px;text-align:center">
+      Sillas limpias y entrega puntual. <b>Separe sus sillas confirmando con su pago.</b></div>`;
+  abrirDocSillas(html, waLink(p.telefono, textoProformaSillas(p)), 'proforma-' + codigoSillas(p), p.id, textoProformaSillas(p));
+}
+function verReciboSillas(id, pagoId){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  const pagos = p.pagos || [];
+  const idx = pagoId ? pagos.findIndex(x => x.id === pagoId) : pagos.length - 1;
+  const pg = pagos[idx];
+  if(!pg){ alert('Ese pedido todavía no tiene pagos registrados.'); return; }
+  // Cómo quedó la cuenta con ESE pago, no cómo está hoy: un recibo de un
+  // adelanto reimpreso después no puede decir «cancelado».
+  const pagadoHasta = redondear(pagos.slice(0, idx + 1).reduce((s, x) => s + Number(x.monto || 0), 0));
+  const saldo = Math.max(0, redondear(totalSillas(p) - pagadoHasta));
+  const alDia = saldo <= 0;
+  const medio = [pg.medio, pg.operacion ? (pg.medio === 'Otro' ? pg.operacion : 'op. ' + pg.operacion) : '']
+    .filter(Boolean).join(' · ');
+  const html = membreteSillas('RECIBO DE PAGO · Alquiler de sillas', pg.numero || ('R-' + String(pg.id).slice(-6).toUpperCase())) + `
+    <div style="font-size:11px;color:#5B685F;margin:-4px 0 6px">Pedido ${esc(codigoSillas(p))} · ${p.cantidad} sillas</div>
+    ${filasClienteSillas(p)}
+    <table style="width:100%;border-collapse:collapse;margin:4px 0">
+      ${filaSillas('Pagado el ' + esc(fmtFechaCorta(pg.fecha)) + (medio ? ' · ' + esc(medio) : ''), '')}
+      ${filaSillas('Total del pedido', fmtMoney(totalSillas(p)))}
+      ${idx > 0 ? filaSillas('Pagado antes', fmtMoney(redondear(pagadoHasta - Number(pg.monto || 0)))) : ''}
+      ${filaSillas('Monto recibido', fmtMoney(pg.monto), SL_TOT)}
+    </table>
+    <div style="font-size:10.5px;color:#5B685F;text-transform:uppercase">Son: ${numeroALetras(pg.monto)}</div>
+    <div style="margin-top:10px;padding:8px 10px;border-radius:6px;text-align:center;font-weight:700;font-size:13.5px;
+                background:${alDia ? '#EAF3EC' : '#FDF0EC'};color:${alDia ? '#2E7D4F' : '#B4483A'}">
+      ${alDia ? 'PEDIDO PAGADO EN SU TOTALIDAD' : `PAGO A CUENTA · Saldo: ${fmtMoney(saldo)}`}</div>
+    <div style="margin-top:8px;font-size:11px;color:#5B685F;text-align:center">¡Gracias por su preferencia!</div>`;
+  const texto = `Hola ${nombreDePila(p.nombre)}, recibimos su pago de ${fmtMoney(pg.monto)}`
+    + (medio ? ` (${medio})` : '') + ` por ${p.cantidad} sillas, pedido ${codigoSillas(p)}.`
+    + (pg.numero ? ` Recibo ${pg.numero}.` : '')
+    + (alDia ? ' Su pedido está pagado por completo.' : ` Saldo: ${fmtMoney(saldo)}.`)
+    + ` ¡Gracias por confiar en nosotros! — ${nombreParaSillas()}`;
+  abrirDocSillas(html, waLink(p.telefono, texto), 'recibo-' + (pg.numero || codigoSillas(p)), p.id, texto);
+}
+
+/* ---------------------------- guardar ---------------------------- */
+async function guardarColeccionSillas(){
+  const d = sillasData();
+  const ok = await setColl('alquilerSillas', {
+    stock: stockDeSillas(), precioSugerido: d.precioSugerido,
+    pedidos: d.pedidos.length ? d.pedidos : [{id: '_', _baja: true}],
+  });
+  // Releer: el número de la proforma, el del recibo y el enlace al
+  // comprobante los pone el servidor.
+  if(ok && STORAGE_MODE === 'api'){
+    try{ DB.alquilerSillas = await getColl('alquilerSillas', sillasData()); }catch(e){}
+  }
+  return ok;
+}
+async function guardarStockSillas(){
+  const n = Math.round(Number((document.getElementById('sl_stock') || {}).value));
+  const pr = Number((document.getElementById('sl_precioSug') || {}).value);
+  if(!(n >= 0 && n <= 10000)){ alert('Escribe cuántas sillas tiene el centro (un número entre 0 y 10 000).'); return; }
+  const d = sillasData(), antes = {stock: d.stock, precioSugerido: d.precioSugerido};
+  d.stock = n; d.precioSugerido = pr > 0 ? pr : null;
+  const ok = await setColl('alquilerSillas', {stock: n, precioSugerido: d.precioSugerido});
+  if(!ok){ Object.assign(d, antes); return; }
+  showToast(`Ahora tienes ${n} sillas${d.precioSugerido ? ` y el precio sugerido es ${fmtMoney(d.precioSugerido)}` : ''}.`);
+  // Sin redibujar: un pedido a medio escribir arriba no se pierde.
+  const sum = document.querySelector('details.card summary');
+  if(sum) sum.textContent = `⚙ Ajustes: tienes ${n} sillas${d.precioSugerido ? ` · precio sugerido ${fmtMoney(d.precioSugerido)}` : ''}`;
+  const campoPrecio = document.getElementById('sl_precio');
+  if(campoPrecio && !campoPrecio.value && d.precioSugerido) campoPrecio.value = d.precioSugerido;
+  pintarFormularioSillas();
+}
+function datoSillas(id){ return ((document.getElementById(id) || {}).value || '').trim(); }
+function pedidoDelFormularioSillas(){
+  const ant = sillaEnEdicion ? pedidosDeSillas().find(x => x.id === sillaEnEdicion) : null;
+  const entrega = datoSillas('sl_entrega') || 'Llevamos';
+  const gratis = !!(document.getElementById('sl_gratis') || {}).checked;
+  const fe = datoSillas('sl_fechaEntrega');
+  return {
+    ...(ant || {}),
+    id: ant ? ant.id : '',
+    documento: datoSillas('sl_dni').replace(/\D/g, ''),
+    nombre: datoSillas('sl_nombre').toUpperCase(),
+    telefono: datoSillas('sl_telefono'),
+    correo: datoSillas('sl_correo'),
+    distrito: datoSillas('sl_distrito') || SILLAS_DISTRITO,
+    direccion: datoSillas('sl_direccion'),
+    ubicacion: datoSillas('sl_ubicacion'),
+    cantidad: Math.round(Number(datoSillas('sl_cantidad')) || 0),
+    precioUnitario: redondear(datoSillas('sl_precio')),
+    entrega,
+    costoMovilidad: entrega === 'Recoge' || gratis ? 0 : redondear(datoSillas('sl_movilidad')),
+    fechaEntrega: fe,
+    horaEntrega: datoSillas('sl_horaEntrega'),
+    fechaRecojo: datoSillas('sl_fechaRecojo') || fe,
+    horaRecojo: datoSillas('sl_horaRecojo'),
+    estado: datoSillas('sl_estado') || 'Proforma',
+    motivoCancelacion: datoSillas('sl_motivo'),
+    observacion: datoSillas('sl_obs'),
+    pagos: ant ? (ant.pagos || []) : [],
+  };
+}
+/* Al escribir: el monto a pagar y si alcanzan las sillas esos días. */
+function pintarFormularioSillas(){
+  const caja = document.getElementById('sl_resultado'); if(!caja) return;
+  const p = pedidoDelFormularioSillas();
+  const entrega = p.entrega;
+  const movWrap = document.getElementById('sl_movilidadWrap');
+  if(movWrap) movWrap.style.display = entrega === 'Recoge' ? 'none' : '';
+  const mov = document.getElementById('sl_movilidad');
+  if(mov) mov.disabled = !!(document.getElementById('sl_gratis') || {}).checked;
+  const motivo = document.getElementById('sl_motivoWrap');
+  if(motivo) motivo.style.display = p.estado === 'Cancelado' ? '' : 'none';
+  const sub = redondear(p.cantidad * p.precioUnitario);
+  let disp = '';
+  if(p.fechaEntrega && p.cantidad > 0){
+    const d = disponibilidadDeSillas({...p, id: sillaEnEdicion || '_nuevo'});
+    const cuando = d.fecha === p.fechaEntrega && (!p.fechaRecojo || p.fechaRecojo === p.fechaEntrega) ? 'ese día' : `el ${fmtFechaCorta(d.fecha)}`;
+    disp = d.faltan > 0
+      ? `<div class="chip alert" style="display:block;white-space:normal;padding:8px 10px;margin-top:8px">⚠ Tienes ${d.stock} sillas
+          ${d.otras ? `y ${cuando} ya hay ${d.otras} comprometidas en otros pedidos` : ''}: para este pedido
+          <b>faltan ${d.faltan}</b>. Puedes aceptarlo igual y conseguir las que faltan; el aviso queda en Alertas.</div>`
+      : `<div class="hint" style="margin-top:8px">✓ Alcanzan: ${d.otras ? `${cuando} hay ${d.otras} comprometidas en otros pedidos y ` : ''}quedan
+          ${d.libres} libres de ${d.stock}${p.estado === 'Proforma' ? ' (una proforma todavía no las separa)' : ''}.</div>`;
+  }
+  caja.innerHTML = `<div style="font-size:15px">${p.cantidad || 0} sillas × ${fmtMoney(p.precioUnitario || 0)} = <b>${fmtMoney(sub)}</b>
+      ${entrega === 'Recoge' ? '' : ` + movilidad <b>${p.costoMovilidad > 0 ? fmtMoney(p.costoMovilidad) : 'gratis'}</b>`}</div>
+    <div style="font-size:20px;margin-top:4px">Monto a pagar: <b>${fmtMoney(totalSillas(p))}</b></div>${disp}`;
+}
+function pasaFiltroSillas(p){
+  const hoy = todayISO(), fin = p.fechaRecojo || p.fechaEntrega;
+  return filtroSillas === 'todos' ? true
+    : filtroSillas === 'cancelados' ? p.estado === 'Cancelado'
+    : filtroSillas === 'pasados' ? p.estado !== 'Cancelado' && fin < hoy
+    : p.estado !== 'Cancelado' && fin >= hoy;
+}
+async function guardarSillas(accion){
+  const p = pedidoDelFormularioSillas();
+  if(!p.nombre){ alert('Falta el nombre completo de quien pide las sillas.'); return; }
+  if(!(p.cantidad > 0)){ alert('Escribe cuántas sillas se piden.'); return; }
+  if(!(p.precioUnitario >= 0)){ alert('El precio por silla no es válido.'); return; }
+  if(!p.fechaEntrega){ alert('Falta la fecha de entrega.'); return; }
+  if(p.fechaRecojo < p.fechaEntrega){ alert('El recojo no puede ser antes de la entrega.'); return; }
+  if(p.documento && ![8, 11].includes(p.documento.length)
+     && !confirm(`El documento tiene ${p.documento.length} dígitos (DNI son 8 y RUC 11). ¿Guardarlo así?`)) return;
+  if(p.estado === 'Cancelado' && !p.motivoCancelacion
+     && !confirm('No escribiste por qué se canceló. ¿Guardar igual?')) return;
+  const d = disponibilidadDeSillas({...p, id: sillaEnEdicion || '_nuevo'});
+  if(SILLAS_RESERVAN.includes(p.estado) && d.faltan > 0
+     && !confirm(`Para este pedido faltan ${d.faltan} sillas el ${fmtFechaCorta(d.fecha)} (tienes ${d.stock}).\n\n`
+       + '¿Guardarlo igual? Quedará el aviso en Alertas para que consigas las que faltan.')) return;
+  const nuevo = !sillaEnEdicion;
+  if(nuevo) p.id = uid();
+  const antes = sillasData().pedidos;
+  sillasData().pedidos = nuevo ? [...antes, p] : antes.map(x => x.id === p.id ? p : x);
+  const ok = await guardarColeccionSillas();
+  if(!ok){ sillasData().pedidos = antes; renderPanel(); return; }
+  sillaEnEdicion = null; formSillasAbierto = false;
+  // Un pedido con fecha pasada no sale en «Próximos»: se cambia la vista
+  // para que no parezca que no se guardó.
+  if(!pasaFiltroSillas(p)) filtroSillas = 'todos';
+  const guardado = pedidosDeSillas().find(x => x.id === p.id) || p;
+  showToast(`Pedido ${codigoSillas(guardado)} guardado: está en la lista de abajo.`);
+  renderPanel();
+  const fila = document.getElementById('sl_fila_' + p.id);
+  if(fila){ fila.style.background = 'color-mix(in srgb, var(--ok) 18%, transparent)'; fila.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+  if(accion === 'proforma' || (nuevo && p.estado === 'Proforma')) verProformaSillas(p.id);
+}
+async function cambiarEstadoSillas(id, estado){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  let motivo = p.motivoCancelacion || '';
+  if(estado === 'Cancelado'){
+    const m = prompt('¿Por qué se cancela? (va en el mensaje al cliente; puedes dejarlo vacío)', motivo);
+    if(m === null) return;
+    motivo = m.trim();
+  }
+  const antes = sillasData().pedidos;
+  sillasData().pedidos = antes.map(x => x.id === id ? {...x, estado, motivoCancelacion: estado === 'Cancelado' ? motivo : ''} : x);
+  const ok = await guardarColeccionSillas();
+  if(!ok){ sillasData().pedidos = antes; renderPanel(); return; }
+  renderPanel();
+  if(estado === 'Cancelado' && confirm('Pedido cancelado. ¿Enviarle el mensaje de cancelación por WhatsApp?')) waSillas(id, 'cancelacion');
+}
+async function eliminarSillas(id){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  if(pagadoSillas(p) > 0){ alert('Ese pedido tiene pagos registrados: no se borra. Cancélalo, así queda constancia de lo que pasó con esa plata.'); return; }
+  if(!confirm(`¿Eliminar el pedido de ${p.nombre} (${p.cantidad} sillas)? Úsalo solo si se anotó por error; si el cliente desistió, mejor cancélalo.`)) return;
+  const antes = sillasData().pedidos;
+  sillasData().pedidos = antes.filter(x => x.id !== id);
+  const ok = await guardarColeccionSillas();
+  if(!ok){ sillasData().pedidos = antes; }
+  if(sillaEnEdicion === id) sillaEnEdicion = null;
+  renderPanel();
+}
+function cerrarFormularioSillas(){
+  const n = datoSillas('sl_nombre'), c = datoSillas('sl_cantidad');
+  if(!sillaEnEdicion && (n || c) && !confirm('Lo que escribiste en este pedido no se ha guardado. ¿Cerrar igual?')) return;
+  sillaEnEdicion = null; formSillasAbierto = false; renderPanel();
+}
+function editarSillas(id){
+  sillaEnEdicion = id;
+  if(currentTab !== 'sillas'){ currentTab = 'sillas'; renderTabs(); }
+  renderPanel();
+  const f = document.getElementById('sl_form'); if(f) f.scrollIntoView({block: 'start', behavior: 'smooth'});
+}
+function nuevoPedidoSillas(){
+  sillaEnEdicion = null; formSillasAbierto = true;
+  if(currentTab !== 'sillas'){ currentTab = 'sillas'; renderTabs(); }
+  renderPanel();
+  const f = document.getElementById('sl_dni'); if(f){ f.scrollIntoView({block: 'center'}); f.focus(); }
+}
+
+/* DNI: lo de siempre en este sistema. Primero lo que ya tenemos —pedidos
+   anteriores de esa persona, que traen además su teléfono y su dirección,
+   y después la base del centro— y recién al final apiperu.dev, porque esas
+   consultas son contadas y las paga el centro. */
+async function completarDniSillas(conBoton){
+  const campo = document.getElementById('sl_dni'), aviso = document.getElementById('sl_dniAviso');
+  if(!campo) return;
+  const dni = campo.value.replace(/\D/g, '');
+  const decir = (t, mal) => { if(aviso){ aviso.textContent = t; aviso.style.color = mal ? 'var(--alert)' : ''; } };
+  if(dni.length !== 8){ if(conBoton) decir('Escribe los 8 dígitos del DNI.', true); else decir(''); return; }
+  const nom = document.getElementById('sl_nombre');
+  if(nom.value.trim() && !conBoton) return;
+  const poner = (id, v) => { const el = document.getElementById(id); if(el && v && !el.value.trim()) el.value = v; };
+  const antes = [...pedidosDeSillas()].reverse().find(x => x.documento === dni);
+  if(antes){
+    nom.value = antes.nombre;
+    poner('sl_telefono', antes.telefono); poner('sl_correo', antes.correo);
+    poner('sl_direccion', antes.direccion); poner('sl_ubicacion', antes.ubicacion);
+    decir('Ya pidió sillas antes: se completaron sus datos del último pedido.');
+    pintarFormularioSillas(); return;
+  }
+  const local = buscarDniEnBaseLocal(dni);
+  if(local){ nom.value = local.name; decir(`Encontrado en el registro del centro (${local.origen}).`); return; }
+  if(STORAGE_MODE !== 'api'){ decir('No está registrado: escribe el nombre a mano.'); return; }
+  if(dni === dniSillasConsultado && !conBoton) return;
+  dniSillasConsultado = dni;
+  decir('Buscando el DNI…');
+  try{
+    const r = await fetch('api/dni.php', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dni})});
+    const d = await r.json();
+    if(campo.value.replace(/\D/g, '') !== dni) return;
+    if(r.ok && d.ok && d.nombre){ nom.value = d.nombre; decir('Nombre encontrado por el DNI.'); }
+    else decir(d.error || 'No se encontró ese DNI: escribe el nombre a mano.', true);
+  }catch(e){ decir('No se pudo consultar el DNI: escribe el nombre a mano.', true); }
+}
+function verMapaDelFormularioSillas(){
+  const url = mapaDeSillas(pedidoDelFormularioSillas());
+  if(!url){ alert('Escribe la dirección o pega la ubicación de Google Maps.'); return; }
+  window.open(url, '_blank', 'noopener');
+}
+function pedirUbicacionDesdeFormulario(){
+  const p = pedidoDelFormularioSillas();
+  if(!p.nombre){ alert('Escribe primero el nombre.'); return; }
+  abrirWaSillas(p, textoPedirUbicacion(p));
+}
+
+/* ---------------------------- pagos ---------------------------- */
+function abrirPagoSillas(id){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  let m = document.getElementById('sillasPagoModal');
+  if(!m){ m = document.createElement('div'); m.id = 'sillasPagoModal'; document.body.appendChild(m); }
+  m.className = 'modalOverlay open';
+  setTimeout(pintarMedioSillas, 0);
+  const saldo = saldoSillas(p);
+  m.innerHTML = `<div class="receiptCard" style="max-width:520px"><div style="padding:22px 24px">
+    <h2 style="margin-top:0">Registrar pago</h2>
+    <p class="hint">${esc(p.nombre)} · ${p.cantidad} sillas · total ${fmtMoney(totalSillas(p))}
+      ${pagadoSillas(p) > 0 ? ` · ya pagó ${fmtMoney(pagadoSillas(p))}` : ''} · <b>falta ${fmtMoney(saldo)}</b></p>
+    <div class="formgrid">
+      <div class="field"><label>Monto recibido (S/)</label>
+        <input type="number" id="slp_monto" min="0.1" step="0.10" value="${saldo > 0 ? saldo : ''}"></div>
+      <div class="field"><label>Fecha del pago</label><input type="date" id="slp_fecha" value="${todayISO()}"></div>
+      <div class="field"><label>Medio</label><select id="slp_medio" onchange="pintarMedioSillas()">${MEDIOS_DE_PAGO.map(x => `<option ${x === 'Yape' ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+      <div class="field" id="slp_operacionWrap"><label id="slp_operacionLabel">N° de operación</label>
+        <input id="slp_operacion" maxlength="60"></div>
+      <div class="field" style="grid-column:1/-1"><label>Comprobante que envió el cliente (captura del Yape, voucher…)</label>
+        <input type="file" id="slp_archivo" accept="image/*,application/pdf">
+        <span class="hint">Opcional. Queda guardado con el pago para cuando haya que buscarlo.</span></div>
+    </div>
+    ${p.estado === 'Proforma' ? '<p class="hint">Al registrar el pago, el pedido pasa a <b>Confirmado</b> y separa las sillas.</p>' : ''}
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" onclick="guardarPagoSillas('${p.id}', this)">Guardar y ver el recibo</button>
+      <button class="btn secondary" onclick="document.getElementById('sillasPagoModal').classList.remove('open')">Cancelar</button>
+    </div></div></div>`;
+}
+/* Yape, Plin y transferencia traen número de operación: es lo que se le
+   pide al banco cuando un pago «no llegó». En efectivo no hay nada que
+   anotar, y en «Otro» hay que decir cuál fue, o el recibo no dice nada. */
+function pintarMedioSillas(){
+  const m = datoSillas('slp_medio');
+  const wrap = document.getElementById('slp_operacionWrap'), lab = document.getElementById('slp_operacionLabel');
+  const inp = document.getElementById('slp_operacion');
+  if(!wrap) return;
+  wrap.style.display = m === 'Efectivo' ? 'none' : '';
+  if(lab) lab.textContent = m === 'Otro' ? '¿Cuál? (obligatorio)' : 'N° de operación (opcional)';
+  if(inp) inp.placeholder = m === 'Otro' ? 'Ej.: depósito en agente BCP, tarjeta…' : m === 'Transferencia' ? 'Código de la transferencia' : 'Lo trae la captura del ' + m;
+}
+function leerComoDataUrl(file){
+  return new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = mal; r.readAsDataURL(file); });
+}
+async function guardarPagoSillas(id, btn){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  const monto = redondear(datoSillas('slp_monto'));
+  const fecha = datoSillas('slp_fecha');
+  const medio = datoSillas('slp_medio') || 'Efectivo';
+  const operacion = medio === 'Efectivo' ? '' : datoSillas('slp_operacion');
+  if(!(monto > 0)){ alert('Escribe el monto recibido.'); return; }
+  if(medio === 'Otro' && !operacion){ alert('Con «Otro» escribe cuál fue el medio de pago: si no, el recibo no lo dice.'); return; }
+  if(!fecha){ alert('Falta la fecha del pago.'); return; }
+  if(monto > saldoSillas(p) + 0.001 && !confirm(`El monto (${fmtMoney(monto)}) es mayor que lo que falta (${fmtMoney(saldoSillas(p))}). ¿Registrarlo igual?`)) return;
+  const file = ((document.getElementById('slp_archivo') || {}).files || [])[0];
+  let comprobante = null;
+  if(file){
+    if(file.size > 8 * 1024 * 1024){ alert('El comprobante pesa más de 8 MB. Manda una captura en vez de la foto original.'); return; }
+    comprobante = {name: file.name, type: file.type, dataUrl: await leerComoDataUrl(file)};
+  }
+  if(btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
+  const pago = {id: uid(), fecha, monto, medio, operacion, numero: '', comprobante};
+  const antes = sillasData().pedidos;
+  sillasData().pedidos = antes.map(x => x.id === id
+    ? {...x, estado: x.estado === 'Proforma' ? 'Confirmado' : x.estado, pagos: [...(x.pagos || []), pago]} : x);
+  const ok = await guardarColeccionSillas();
+  if(btn){ btn.disabled = false; btn.textContent = 'Guardar y ver el recibo'; }
+  if(!ok){ sillasData().pedidos = antes; return; }
+  document.getElementById('sillasPagoModal').classList.remove('open');
+  renderPanel();
+  verReciboSillas(id, pago.id);
+}
+async function anularPagoSillas(id, pagoId){
+  const p = pedidosDeSillas().find(x => x.id === id); if(!p) return;
+  const pg = (p.pagos || []).find(x => x.id === pagoId); if(!pg) return;
+  if(!confirm(`¿Anular el pago de ${fmtMoney(pg.monto)} del ${fmtFechaCorta(pg.fecha)}${pg.numero ? ` (recibo ${pg.numero})` : ''}?\n\nSolo si se registró por error: el número de recibo no se vuelve a usar.`)) return;
+  const antes = sillasData().pedidos;
+  sillasData().pedidos = antes.map(x => x.id === id ? {...x, pagos: (x.pagos || []).filter(y => y.id !== pagoId)} : x);
+  const ok = await guardarColeccionSillas();
+  if(!ok) sillasData().pedidos = antes;
+  renderPanel();
+}
+
+/* ---------------------------- pantalla ---------------------------- */
+function chipEstadoSillas(e){
+  const c = e === 'Devuelto' ? 'ok' : e === 'Cancelado' ? 'alert' : e === 'Proforma' ? 'neutral' : 'warn';
+  return `<span class="chip ${c}">${esc(e === 'Proforma' ? 'Proforma (cotizado)' : e)}</span>`;
+}
+function botonesDeSillas(p){
+  const b = (t, l, fn) => `<button class="btn small secondary" title="${l}" aria-label="${l}" onclick="${fn}">${t}</button>`;
+  const ed = puedoEditarSillas();
+  const sig = {Proforma: ['Confirmado', '✓ Confirmar'], Confirmado: ['Entregado', '🚚 Entregado'], Entregado: ['Devuelto', '↩ Devuelto']}[p.estado];
+  return [
+    ed && sig ? `<button class="btn small" onclick="cambiarEstadoSillas('${p.id}','${sig[0]}')">${sig[1]}</button>` : '',
+    b('📄', 'Ver proforma', `verProformaSillas('${p.id}')`),
+    p.estado !== 'Cancelado' ? b('📤', 'Enviar proforma por WhatsApp', `waSillas('${p.id}','proforma')`) : '',
+    ed && p.estado !== 'Cancelado' && saldoSillas(p) > 0 ? b('💰', 'Registrar pago', `abrirPagoSillas('${p.id}')`) : '',
+    (p.pagos || []).length ? b('🧾', 'Recibo del último pago', `verReciboSillas('${p.id}')`) : '',
+    p.estado === 'Cancelado' ? b('✉', 'Mensaje de cancelación por WhatsApp', `waSillas('${p.id}','cancelacion')`)
+      : b('💬', 'Recordatorio por WhatsApp', `waSillas('${p.id}','recordatorio','${p.estado === 'Entregado' ? 'recojo' : 'entrega'}')`),
+    mapaDeSillas(p) ? `<a class="btn small secondary" title="Ver en el mapa" aria-label="Ver en el mapa" href="${esc(mapaDeSillas(p))}" target="_blank" rel="noopener">📍</a>` : '',
+    ed ? b('✏️', 'Editar', `editarSillas('${p.id}')`) : '',
+    ed && !['Cancelado', 'Devuelto'].includes(p.estado) ? b('✕', 'Cancelar pedido', `cambiarEstadoSillas('${p.id}','Cancelado')`) : '',
+    ed && puedoEjecutarBajas() ? b('🗑', 'Eliminar (solo si fue un error)', `eliminarSillas('${p.id}')`) : '',
+  ].join(' ');
+}
+function viewSillas(){
+  const hoy = todayISO(), mes = hoy.slice(0, 7);
+  const d = sillasData(), stock = stockDeSillas();
+  const ed = sillaEnEdicion ? d.pedidos.find(x => x.id === sillaEnEdicion) : null;
+  const todos = d.pedidos;
+  const lista = todos.filter(pasaFiltroSillas)
+    .sort((a, b) => (a.fechaEntrega + (a.horaEntrega || '')).localeCompare(b.fechaEntrega + (b.horaEntrega || ''))
+      * (filtroSillas === 'proximos' ? 1 : -1));
+  const proximos = todos.filter(p => SILLAS_RESERVAN.includes(p.estado) && (p.fechaRecojo || p.fechaEntrega) >= hoy);
+  const proformas = todos.filter(p => p.estado === 'Proforma' && p.fechaEntrega >= hoy);
+  const cobradoMes = cobradoSillasDelMes(mes);
+  const porCobrar = todos.filter(p => p.estado !== 'Proforma').reduce((s, p) => s + saldoSillas(p), 0);
+  const faltas = diasSinSillasSuficientes();
+  const distritos = [...new Set([SILLAS_DISTRITO, ...todos.map(p => p.distrito).filter(Boolean)])];
+
+  const filas = lista.map(p => {
+    const disp = SILLAS_RESERVAN.includes(p.estado) && (p.fechaRecojo || p.fechaEntrega) >= hoy ? disponibilidadDeSillas(p) : null;
+    const saldo = saldoSillas(p), pagado = pagadoSillas(p);
+    return `<tr id="sl_fila_${p.id}">
+      <td style="white-space:nowrap"><b>${esc(fmtFechaCorta(p.fechaEntrega))}</b>${p.horaEntrega ? ` <span class="sub">${esc(horaSillas(p.horaEntrega))}</span>` : ''}
+        ${p.fechaRecojo && p.fechaRecojo !== p.fechaEntrega ? `<br><span class="sub">recojo ${esc(fmtFechaCorta(p.fechaRecojo))}${p.horaRecojo ? ' ' + esc(horaSillas(p.horaRecojo)) : ''}</span>` : ''}
+        <br><span class="sub">${esc(codigoSillas(p))}</span></td>
+      <td><span class="nom" title="${esc(p.nombre)}">${esc(p.nombre)}</span>
+        ${p.telefono ? `<br><span class="sub">${esc(p.telefono)}</span>` : ''}
+        <br><span class="sub">${esc(p.entrega === 'Recoge' ? 'Recoge en el local' : [p.direccion, p.distrito].filter(Boolean).join(' · '))}</span></td>
+      <td><b>${p.cantidad}</b>${disp && disp.faltan ? `<br><span class="chip alert" title="Faltan sillas ese período">faltan ${disp.faltan}</span>` : ''}</td>
+      <td><b>${fmtMoney(totalSillas(p))}</b>
+        ${p.estado === 'Cancelado' ? '' : saldo <= 0 ? '<br><span class="chip ok">Pagado</span>'
+          : pagado > 0 ? `<br><span class="chip warn">falta ${fmtMoney(saldo)}</span>` : '<br><span class="sub">sin pagos</span>'}
+        ${(p.pagos || []).filter(x => x.comprobante && x.comprobante.url).map(x =>
+          `<br><a class="sub" href="${esc(x.comprobante.url)}" target="_blank" rel="noopener">📎 comprobante ${esc(fmtFechaCorta(x.fecha))}</a>`).join('')}</td>
+      <td>${chipEstadoSillas(p.estado)}${p.estado === 'Cancelado' && p.motivoCancelacion ? `<br><span class="sub">${esc(p.motivoCancelacion)}</span>` : ''}</td>
+      <td style="white-space:nowrap">${botonesDeSillas(p)}</td></tr>`;
+  }).join('');
+
+  const v = (c, def = '') => esc(ed ? (ed[c] ?? def) : def);
+  const precioDef = ed ? ed.precioUnitario : (d.precioSugerido || '');
+  const movDef = ed ? ed.costoMovilidad : 0;
+  const pagosEd = ed ? (ed.pagos || []) : [];
+  return `
+    <div class="sectiontitle"><h2>Alquiler de sillas</h2>
+      ${puedoEditarSillas() && !(formSillasAbierto || ed) ? '<button class="btn" onclick="nuevoPedidoSillas()">+ Nuevo pedido</button>' : ''}</div>
+    <p class="hint" style="max-width:820px">Pedidos de sillas para eventos. Una <b>proforma</b> es una cotización y todavía no separa
+      sillas; al <b>confirmar</b> (o al registrar el primer pago) quedan separadas del día de entrega al de recojo.
+      Si un día se piden más de las que tienes, el sistema te dice cuántas faltan para que las consigas a tiempo.
+      Lo cobrado entra en Finanzas como ingreso del centro.</p>
+
+    ${faltas.length ? `<div class="chip alert" style="display:block;white-space:normal;padding:10px 12px;margin-bottom:12px">
+      ⚠ <b>Te faltan sillas:</b> ${faltas.map(x => `el ${esc(fmtFechaCorta(x.fecha))} se necesitan ${x.total} y tienes ${stock}
+        → <b>consigue ${x.faltan}</b>`).join(' · ')}</div>` : ''}
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="num">${proximos.length}</div><div class="label">Pedidos confirmados por atender</div></div>
+      <div class="kpi"><div class="num">${proformas.length}</div><div class="label">Proformas esperando respuesta</div></div>
+      <div class="kpi ok"><div class="num">${fmtMoney(cobradoMes)}</div><div class="label">Cobrado este mes</div></div>
+      <div class="kpi ${porCobrar > 0 ? 'warn' : 'ok'}"><div class="num">${fmtMoney(porCobrar)}</div><div class="label">Por cobrar de pedidos</div></div>
+    </div>
+
+    ${puedoEditarSillas() && (formSillasAbierto || ed) ? `<div class="card" id="sl_form" style="margin-bottom:16px">
+      <h3 style="margin-top:0">${ed ? `Editar pedido ${esc(codigoSillas(ed))}` : 'Nuevo pedido de sillas'}</h3>
+      <h4 style="margin:4px 0 6px">Quién lo pide</h4>
+      <div class="formgrid">
+        <div class="field"><label>DNI (o RUC)</label>
+          <div style="display:flex;gap:6px">
+            <input id="sl_dni" inputmode="numeric" maxlength="11" value="${v('documento')}" oninput="completarDniSillas(false)">
+            <button type="button" class="btn small secondary" title="Buscar el nombre por el DNI" aria-label="Buscar el nombre por el DNI"
+              onclick="completarDniSillas(true)">🔍</button></div>
+          <span class="hint" id="sl_dniAviso"></span></div>
+        <div class="field" style="grid-column:span 2"><label>Nombres completos</label><input id="sl_nombre" value="${v('nombre')}"></div>
+        <div class="field"><label>Celular (WhatsApp)</label><input id="sl_telefono" inputmode="tel" value="${v('telefono')}"></div>
+        <div class="field"><label>Correo</label><input id="sl_correo" type="email" value="${v('correo')}"></div>
+      </div>
+      <h4 style="margin:14px 0 6px">El pedido</h4>
+      <div class="formgrid">
+        <div class="field"><label>Cantidad de sillas</label>
+          <input type="number" id="sl_cantidad" min="1" step="1" inputmode="numeric" value="${v('cantidad')}" oninput="pintarFormularioSillas()"></div>
+        <div class="field"><label>Precio por silla (S/)</label>
+          <input type="number" id="sl_precio" min="0" step="0.10" value="${esc(precioDef)}" oninput="pintarFormularioSillas()">
+          <span class="hint">Se puede cambiar en cada pedido.</span></div>
+        <div class="field"><label>Entrega</label>
+          <select id="sl_entrega" onchange="pintarFormularioSillas()">
+            <option value="Llevamos" ${(ed ? ed.entrega : 'Llevamos') === 'Llevamos' ? 'selected' : ''}>Nosotros llevamos y recogemos</option>
+            <option value="Recoge" ${ed && ed.entrega === 'Recoge' ? 'selected' : ''}>El cliente las recoge en el local</option></select></div>
+        <div class="field" id="sl_movilidadWrap"><label>Movilidad (llevado y recojo)</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="number" id="sl_movilidad" min="0" step="0.50" style="max-width:120px" value="${movDef > 0 ? esc(movDef) : ''}" placeholder="S/" oninput="pintarFormularioSillas()">
+            <label style="display:flex;gap:4px;align-items:center;font-weight:400;margin:0">
+              <input type="checkbox" id="sl_gratis" ${ed && !(movDef > 0) ? 'checked' : ''} onchange="pintarFormularioSillas()"> Gratis</label></div></div>
+        <div class="field"><label>Fecha de entrega</label><input type="date" id="sl_fechaEntrega" value="${v('fechaEntrega')}"
+          onchange="const r=document.getElementById('sl_fechaRecojo'); if(r && (!r.value || r.value < this.value)) r.value=this.value; pintarFormularioSillas()"></div>
+        <div class="field"><label>Hora de entrega</label><input type="time" id="sl_horaEntrega" value="${v('horaEntrega')}"></div>
+        <div class="field"><label>Fecha de recojo</label><input type="date" id="sl_fechaRecojo" value="${v('fechaRecojo')}" onchange="pintarFormularioSillas()"></div>
+        <div class="field"><label>Hora de recojo</label><input type="time" id="sl_horaRecojo" value="${v('horaRecojo')}"></div>
+        <div class="field"><label>Estado</label><select id="sl_estado" onchange="pintarFormularioSillas()">${SILLAS_ESTADOS.map(s =>
+          `<option value="${s}" ${(ed ? ed.estado : 'Proforma') === s ? 'selected' : ''}>${s === 'Proforma' ? 'Proforma (cotización)' : s}</option>`).join('')}</select></div>
+        <div class="field" id="sl_motivoWrap" style="grid-column:span 2;display:none"><label>¿Por qué se canceló?</label>
+          <input id="sl_motivo" maxlength="300" value="${v('motivoCancelacion')}"></div>
+        <div class="field" style="grid-column:1/-1" id="sl_resultado"></div>
+      </div>
+      <h4 style="margin:14px 0 6px">Dónde</h4>
+      <div class="formgrid">
+        <div class="field"><label>Distrito</label><input id="sl_distrito" list="sl_distritos" value="${esc(ed ? ed.distrito : SILLAS_DISTRITO)}">
+          <datalist id="sl_distritos">${distritos.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+        <div class="field" style="grid-column:span 2"><label>Dirección y referencia</label>
+          <input id="sl_direccion" maxlength="300" value="${v('direccion')}" placeholder="Calle, número, urbanización y una referencia"></div>
+        <div class="field" style="grid-column:1/-1"><label>Ubicación (GPS)</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <input id="sl_ubicacion" maxlength="500" style="flex:1;min-width:220px" value="${v('ubicacion')}"
+              placeholder="Pega el enlace de Google Maps que te mandó, o las coordenadas">
+            <button type="button" class="btn small secondary" onclick="verMapaDelFormularioSillas()">📍 Ver en el mapa</button>
+            <button type="button" class="btn small secondary" onclick="pedirUbicacionDesdeFormulario()">💬 Pedirle su ubicación</button></div>
+          <span class="hint">Con la ubicación se llega sin perderse; si no la tiene, el botón le escribe por WhatsApp para que la mande.</span></div>
+        <div class="field" style="grid-column:1/-1"><label>Observación</label>
+          <textarea id="sl_obs" rows="2" maxlength="500" placeholder="Ej.: evento en segundo piso, hay que subirlas · quiere también mesas">${v('observacion')}</textarea></div>
+      </div>
+      ${pagosEd.length ? `<h4 style="margin:14px 0 6px">Pagos de este pedido</h4>
+        <div class="tablewrap"><table><tr><th>Fecha</th><th>Monto</th><th>Medio</th><th>Recibo</th><th>Comprobante</th><th></th></tr>
+        ${pagosEd.map(x => `<tr><td>${esc(fmtFechaCorta(x.fecha))}</td><td>${fmtMoney(x.monto)}</td><td>${esc(x.medio || '—')}</td>
+          <td><button class="btn small secondary" onclick="verReciboSillas('${ed.id}','${x.id}')">${esc(x.numero || 'Ver')}</button></td>
+          <td>${x.comprobante && x.comprobante.url ? `<a href="${esc(x.comprobante.url)}" target="_blank" rel="noopener">📎 ver</a>` : '<span class="sub">—</span>'}</td>
+          <td><button class="btn small secondary" title="Anular este pago" aria-label="Anular este pago" onclick="anularPagoSillas('${ed.id}','${x.id}')">🗑</button></td></tr>`).join('')}
+        </table></div>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button class="btn" onclick="guardarSillas()">${ed ? 'Guardar cambios' : 'Guardar pedido'}</button>
+        <button class="btn secondary" onclick="guardarSillas('proforma')">📄 Guardar y ver la proforma</button>
+        ${ed ? `<button class="btn secondary" onclick="waSillas('${ed.id}','proforma')">📤 Enviar proforma por WhatsApp</button>` : ''}
+        ${ed && ed.estado !== 'Cancelado' && saldoSillas(ed) > 0 ? `<button class="btn secondary" onclick="abrirPagoSillas('${ed.id}')">💰 Registrar pago</button>` : ''}
+        <button class="btn secondary" onclick="cerrarFormularioSillas()">Cerrar sin guardar</button>
+      </div>
+    </div>` : ''}
+
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+      ${[['proximos', 'Próximos'], ['pasados', 'Pasados'], ['cancelados', 'Cancelados'], ['todos', 'Todos']].map(([k, t]) =>
+        `<button class="btn small ${filtroSillas === k ? '' : 'secondary'}" onclick="filtroSillas='${k}'; renderPanel();">${t}</button>`).join('')}
+    </div>
+    <div class="tablewrap">${filas
+      ? `<table><tr><th>Fecha</th><th>Cliente</th><th>Sillas</th><th>Monto</th><th>Estado</th><th></th></tr>${filas}</table>`
+      : `<div class="empty">${filtroSillas === 'proximos' ? 'No hay pedidos de sillas por delante.' : 'No hay pedidos en esta vista.'}</div>`}
+    </div>
+
+    ${esAdministrador() && puedoEditarSillas() ? `<details class="card" style="margin-top:16px;max-width:560px">
+      <summary style="cursor:pointer;font-weight:700">⚙ Ajustes: tienes ${stock} sillas${d.precioSugerido ? ` · precio sugerido ${fmtMoney(d.precioSugerido)}` : ''}</summary>
+      <p class="hint">Esto no guarda pedidos: solo cuántas sillas tiene el centro y el precio que se propone al abrir uno nuevo.</p>
+      <div class="formgrid">
+        <div class="field"><label>Sillas que tiene el centro</label><input type="number" id="sl_stock" min="0" step="1" value="${stock}"></div>
+        <div class="field"><label>Precio sugerido por silla (S/)</label>
+          <input type="number" id="sl_precioSug" min="0" step="0.10" value="${esc(d.precioSugerido || '')}"></div>
+      </div>
+      <button class="btn small" onclick="guardarStockSillas()">Guardar cantidad y precio sugerido</button>
+      <span class="hint">Si compras o se malogran sillas, cámbialo aquí: los avisos de «faltan» se calculan con este número.</span>
+    </details>` : ''}`;
+}
+
+/* Lo que entró este mes por sillas, según la fecha de cada pago: un
+   adelanto de noviembre para un evento de diciembre es plata de noviembre. */
+function cobradoSillasDelMes(mes){
+  if(!puedoUsarSillas()) return 0;
+  return redondear(pedidosDeSillas().reduce((s, p) =>
+    s + (p.pagos || []).filter(x => String(x.fecha || '').slice(0, 7) === mes).reduce((t, x) => t + Number(x.monto || 0), 0), 0));
+}
+
+/* En Alertas: qué hay que llevar o recoger, y si faltan sillas. */
+function bloqueDeSillas(){
+  if(!puedoUsarSillas()) return '';
+  const movs = movimientosDeSillas(), faltas = diasSinSillasSuficientes(), stock = stockDeSillas();
+  if(!movs.length && !faltas.length) return '';
+  const hoy = todayISO();
+  const cuando = m => m.atrasado ? `<b style="color:var(--alert)">${esc(fmtFechaCorta(m.fecha))} · pasó</b>`
+    : m.fecha === hoy ? '<b>Hoy</b>' : diasHasta(m.fecha) === 1 ? '<b>Mañana</b>' : esc(diaCortoLegible(m.fecha));
+  const filas = movs.map(m => {
+    const p = m.p;
+    const que = m.tipo === 'entrega'
+      ? (p.entrega === 'Recoge' ? `Viene a recoger ${p.cantidad} sillas` : `Llevar ${p.cantidad} sillas`)
+      : (p.entrega === 'Recoge' ? `Devuelve ${p.cantidad} sillas` : `Recoger ${p.cantidad} sillas`);
+    const saldo = saldoSillas(p);
+    const sig = m.tipo === 'entrega' ? ['Entregado', '🚚 Entregado'] : ['Devuelto', '↩ Devuelto'];
+    return `<tr>
+      <td style="white-space:nowrap">${cuando(m)}${m.hora ? `<br><span class="sub">${esc(horaSillas(m.hora))}</span>` : ''}</td>
+      <td>${que}${m.atrasado ? '<br><span class="sub">¿Ya se hizo? Márcalo.</span>' : ''}</td>
+      <td><span class="nom">${esc(p.nombre)}</span><br><span class="sub">${esc(p.entrega === 'Recoge' ? 'en el local' : [p.direccion, p.distrito].filter(Boolean).join(' · '))}</span></td>
+      <td>${saldo > 0 ? `<span class="chip warn">cobrar ${fmtMoney(saldo)}</span>` : '<span class="chip ok">pagado</span>'}</td>
+      <td style="white-space:nowrap">
+        <button class="btn small secondary" title="Recordatorio por WhatsApp" aria-label="Recordatorio por WhatsApp" onclick="waSillas('${p.id}','recordatorio','${m.tipo}')">💬</button>
+        ${mapaDeSillas(p) && p.entrega !== 'Recoge' ? `<a class="btn small secondary" title="Ver en el mapa" aria-label="Ver en el mapa" href="${esc(mapaDeSillas(p))}" target="_blank" rel="noopener">📍</a>` : ''}
+        ${puedoEditarSillas() ? `<button class="btn small" onclick="cambiarEstadoSillas('${p.id}','${sig[0]}')">${sig[1]}</button>` : ''}</td></tr>`;
+  }).join('');
+  return `
+    <h3 style="margin-top:4px">🪑 Alquiler de sillas
+      <span class="hint" style="font-weight:400">— hoy y los próximos ${DIAS_AVISO_SILLAS} días</span></h3>
+    ${faltas.length ? `<div class="chip alert" style="display:block;white-space:normal;padding:8px 10px;margin-bottom:8px">
+      ⚠ Faltan sillas: ${faltas.slice(0, 6).map(x => `el ${esc(fmtFechaCorta(x.fecha))} se necesitan ${x.total} y tienes ${stock} → <b>consigue ${x.faltan}</b>`).join(' · ')}
+      <button class="btn small secondary" onclick="currentTab='sillas'; renderTabs(); renderPanel();">Ver pedidos</button></div>` : ''}
+    ${filas ? `<div class="tablewrap" style="margin-bottom:18px"><table>
+      <tr><th>Cuándo</th><th>Qué</th><th>Cliente</th><th>Cobro</th><th></th></tr>${filas}</table></div>` : ''}`;
+}
+
+/* En Estadísticas: cómo va el negocio de las sillas en el período. */
+function estadisticasDeSillas(desde, hasta, rotulo){
+  if(!puedoUsarSillas()) return '';
+  const todos = pedidosDeSillas();
+  if(!todos.length) return '';
+  const en = f => (f || '') >= desde && (f || '') <= hasta;
+  const delPeriodo = todos.filter(p => en(p.fechaEntrega));
+  const hechos = delPeriodo.filter(p => ['Confirmado', 'Entregado', 'Devuelto'].includes(p.estado));
+  const cancelados = delPeriodo.filter(p => p.estado === 'Cancelado');
+  const proformas = delPeriodo.filter(p => p.estado === 'Proforma');
+  const sillas = hechos.reduce((s, p) => s + Number(p.cantidad || 0), 0);
+  const generado = hechos.reduce((s, p) => s + totalSillas(p), 0);
+  const cobrado = todos.reduce((s, p) => s + (p.pagos || []).filter(x => en(x.fecha)).reduce((t, x) => t + Number(x.monto || 0), 0), 0);
+  const movilidad = hechos.filter(p => p.entrega !== 'Recoge');
+  const gratis = movilidad.filter(p => !(Number(p.costoMovilidad) > 0)).length;
+  const porDistrito = {};
+  hechos.forEach(p => { const k = p.distrito || 'Sin dato';
+    porDistrito[k] = porDistrito[k] || {k, n: 0, sillas: 0, valor: 0};
+    porDistrito[k].n++; porDistrito[k].sillas += Number(p.cantidad || 0); porDistrito[k].valor += totalSillas(p); });
+  const distritos = Object.values(porDistrito).sort((a, b) => b.valor - a.valor);
+  const h = new Date(), meses = [];
+  for(let i = 5; i >= 0; i--){
+    const m = fechaLocalISO(new Date(h.getFullYear(), h.getMonth() - i, 1)).slice(0, 7);
+    const ps = todos.filter(p => (p.fechaEntrega || '').slice(0, 7) === m && ['Confirmado', 'Entregado', 'Devuelto'].includes(p.estado));
+    meses.push({m, rot: new Date(h.getFullYear(), h.getMonth() - i, 1).toLocaleDateString('es-PE', {month: 'short', year: '2-digit'}),
+      n: ps.length, sillas: ps.reduce((s, p) => s + Number(p.cantidad || 0), 0),
+      generado: ps.reduce((s, p) => s + totalSillas(p), 0), cobrado: cobradoSillasDelMes(m)});
+  }
+  const maxS = Math.max(1, ...meses.map(x => x.sillas));
+  let pico = {f: '', n: 0};
+  fechasEntre(desde < '2000-01-01' ? (todos.map(p => p.fechaEntrega).sort()[0] || hoyISOsillas()) : desde,
+               hasta > '2100-01-01' ? (todos.map(p => p.fechaRecojo).sort().slice(-1)[0] || hoyISOsillas()) : hasta)
+    .forEach(f => { const n = sillasReservadasEl(f, null); if(n > pico.n) pico = {f, n}; });
+  return `
+    <div class="card" style="margin-top:16px"><h3 style="margin-top:0">🪑 Alquiler de sillas ${esc(rotulo)}</h3>
+      <div class="kpi-grid">
+        <div class="kpi"><div class="num">${hechos.length}</div><div class="label">Pedidos (confirmados o entregados)</div></div>
+        <div class="kpi"><div class="num">${sillas}</div><div class="label">Sillas alquiladas</div></div>
+        <div class="kpi ok"><div class="num">${fmtSoles(generado)}</div><div class="label">Generado</div></div>
+        <div class="kpi ok"><div class="num">${fmtSoles(cobrado)}</div><div class="label">Cobrado</div></div>
+        <div class="kpi"><div class="num">${hechos.length ? fmtSoles(generado / hechos.length) : '—'}</div><div class="label">Ticket promedio</div></div>
+        <div class="kpi ${cancelados.length ? 'warn' : ''}"><div class="num">${cancelados.length}</div><div class="label">Cancelados ${pctEst(cancelados.length, hechos.length + cancelados.length)}</div></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:12px">
+        <div><b>¿De dónde piden?</b><div class="tablewrap"><table><tr><th>Distrito</th><th>Pedidos</th><th>Sillas</th><th>Generado</th></tr>
+          ${distritos.length ? distritos.map(x => `<tr><td>${esc(x.k)}</td><td>${x.n}</td><td>${x.sillas}</td><td>${fmtSoles(x.valor)} <span class="sub">${pctEst(x.valor, generado)}</span></td></tr>`).join('')
+            : '<tr><td colspan="4" class="hint">Sin pedidos en el período.</td></tr>'}</table></div></div>
+        <div><b>Mes a mes</b><div class="tablewrap"><table><tr><th>Mes</th><th style="min-width:110px">Sillas</th><th>Pedidos</th><th>Generado</th><th>Cobrado</th></tr>
+          ${meses.map(m => `<tr><td><b>${esc(m.rot)}</b></td><td>${m.sillas}${barraEst(m.sillas, maxS)}</td><td>${m.n}</td><td>${fmtSoles(m.generado)}</td><td>${fmtSoles(m.cobrado)}</td></tr>`).join('')}
+        </table></div></div>
+      </div>
+      <p class="hint">${proformas.length ? `${proformas.length} proforma(s) del período siguen sin respuesta. ` : ''}${movilidad.length
+        ? `La movilidad fue gratis en ${gratis} de ${movilidad.length} pedidos que se llevaron. ` : ''}${pico.n
+        ? `El día de más uso fue el ${esc(fmtFechaCorta(pico.f))}, con ${pico.n} de ${stockDeSillas()} sillas comprometidas${pico.n > stockDeSillas() ? ' (hubo que conseguir más)' : ''}.` : ''}
+        «Generado» es el valor de los pedidos del período por fecha de entrega; «Cobrado», lo que entró por fecha de pago.</p>
+    </div>`;
+}
+function hoyISOsillas(){ return todayISO(); }
 
 async function cargarBajasPendientes(){
   if(STORAGE_MODE !== 'api' || !puedoEjecutarBajas()) { bajasPendientes = []; return; }
@@ -7132,8 +8114,11 @@ function otrosIngresosDelMes(mes){
     !pm.anulado && (pm.paymentType||'') === 'otro' && !pm.patientId
     && String(pm.date||'').slice(0,7) === mes);
 }
+/* Más lo cobrado por alquiler de sillas ese mes (db/49): es ingreso del
+   centro aunque no pase por la pestaña Pagos. */
 function totalOtrosIngresos(mes){
-  return redondear(otrosIngresosDelMes(mes).reduce((s,pm)=>s+Number(pm.amount||0), 0));
+  return redondear(otrosIngresosDelMes(mes).reduce((s,pm)=>s+Number(pm.amount||0), 0)
+    + (typeof cobradoSillasDelMes==='function' ? cobradoSillasDelMes(mes) : 0));
 }
 
 function centerIncomeByProfessional(fromDate, toDate){
@@ -7590,7 +8575,7 @@ function viewResumen(){
         <table>
           <tr><td>Ingreso por profesionales (alquiler de espacio + comisiones)</td><td style="text-align:right">${fmtMoney(ingresoProfesionales)}</td></tr>
           <tr><td>Productos adicionales (estimado)</td><td style="text-align:right">${fmtMoney(ingresoProductos)}</td></tr>
-          ${otrosIngresos>0? `<tr><td>Otros ingresos (charlas, talleres)</td><td style="text-align:right">${fmtMoney(otrosIngresos)}</td></tr>`:""}
+          ${otrosIngresos>0? `<tr><td>Otros ingresos (charlas, talleres, alquiler de sillas)</td><td style="text-align:right">${fmtMoney(otrosIngresos)}</td></tr>`:""}
           <tr><td><b>Total ingresos</b></td><td style="text-align:right"><b>${fmtMoney(ingresoTotal)}</b></td></tr>
           <tr><td>Gastos fijos</td><td style="text-align:right">-${fmtMoney(gastos.fijos)}</td></tr>
           <tr><td>Gastos variables del mes</td><td style="text-align:right">-${fmtMoney(gastos.variables)}</td></tr>
@@ -17956,13 +18941,80 @@ async function saveCenterInfo(){
   document.getElementById('centerInfoModal').classList.remove('open');
   renderPanel();
 }
+document.addEventListener('DOMContentLoaded', () => {
+  const b = document.getElementById('reciboCompartir');
+  if(b && puedeCompartirArchivos()) b.style.display = '';
+});
 function closeReceipt(){
   document.getElementById('receiptModal').classList.remove('open');
+  window._reciboNombrePdf = '';
+  pdfListoParaCompartir = null;
+  const comp = document.getElementById('reciboCompartir');
+  if(comp){ comp.disabled = false; comp.textContent = '📤 Enviar el PDF (WhatsApp…)'; }
+  const wab = document.getElementById('reciboWhatsApp');
+  if(wab){ wab.onclick = null; wab.textContent = 'Solo el texto por WhatsApp'; }
 }
 async function downloadReceiptPDF(btn){
   const original = btn? btn.textContent : null;
   if(btn){ btn.disabled = true; btn.textContent = 'Generando…'; }
   try{
+    const pdf = await pdfDelRecibo();
+    pdf.save(nombreDelPdfDelRecibo());
+  }catch(e){
+    console.error(e);
+    alert('No se pudo generar el PDF automáticamente (posiblemente falta conexión a internet para cargar el generador). Usa el botón "Imprimir" y elige "Guardar como PDF" en el diálogo de impresión — el resultado es igual de bueno.');
+  } finally {
+    if(btn){ btn.disabled=false; btn.textContent = original; }
+  }
+}
+function nombreDelPdfDelRecibo(){
+  return (window._reciboNombrePdf || 'recibo-centro-psicologico-'+todayISO()) + '.pdf';
+}
+
+/* ENVIAR EL PDF DIRECTO. Un enlace de WhatsApp solo puede llevar texto: el
+   archivo no viaja así. Lo que sí lo lleva es el menú «Compartir» del
+   propio sistema (Windows o el celular), que recibe el PDF ya armado y
+   ofrece WhatsApp, correo, Drive… Hay que elegir el chat ahí, pero no
+   hay que buscar el archivo en Descargas ni arrastrarlo.
+   Un detalle que muerde: el navegador solo deja abrir ese menú justo
+   después de un clic, y armar el PDF tarda. Si tarda demasiado y lo
+   rechaza, el PDF ya quedó listo y el botón pide un segundo toque. */
+let pdfListoParaCompartir = null;    // {file, html}: el PDF del recibo que está abierto
+function puedeCompartirArchivos(){
+  try{
+    return !!(navigator.canShare && navigator.share
+      && navigator.canShare({files: [new File(['x'], 'x.pdf', {type: 'application/pdf'})]}));
+  }catch(e){ return false; }
+}
+async function compartirReciboPDF(btn){
+  const html = document.getElementById('receiptContent').innerHTML;
+  const nombre = nombreDelPdfDelRecibo();
+  const volver = () => { btn.disabled = false; btn.textContent = '📤 Enviar el PDF (WhatsApp…)'; };
+  try{
+    if(!pdfListoParaCompartir || pdfListoParaCompartir.html !== html){
+      btn.disabled = true; btn.textContent = 'Preparando el PDF…';
+      const pdf = await pdfDelRecibo();
+      pdfListoParaCompartir = {html, file: new File([pdf.output('blob')], nombre, {type: 'application/pdf'})};
+    }
+    btn.disabled = false;
+    await navigator.share({files: [pdfListoParaCompartir.file], title: nombre});
+    volver();
+  }catch(e){
+    btn.disabled = false;
+    if(e && e.name === 'AbortError'){ volver(); return; }          // cerró el menú sin elegir
+    if(e && e.name === 'NotAllowedError' && pdfListoParaCompartir){
+      btn.textContent = '✓ PDF listo — toca otra vez para enviarlo';
+      return;
+    }
+    volver();
+    console.error(e);
+    alert('Este equipo no deja compartir el archivo directo. Usa «PDF + abrir WhatsApp»: se descarga y '
+        + 'se abre el chat para adjuntarlo.');
+  }
+}
+/* El PDF del recibo que está en pantalla, listo para guardar o compartir. */
+async function pdfDelRecibo(){
+  {
     if(typeof html2canvas==='undefined' || typeof window.jspdf==='undefined'){
       throw new Error('Librerías de PDF no disponibles (sin conexión a internet).');
     }
@@ -17998,6 +19050,12 @@ async function downloadReceiptPDF(btn){
     const alto  = canvas.height * (ancho / canvas.width);
     const imgData = canvas.toDataURL('image/png');
 
+    const util = altoHoja - margen*2;
+    if(alto > util && alto <= util * 1.6){
+      const k = util / alto;
+      pdf.addImage(imgData, 'PNG', margen + ancho*(1-k)/2, margen, ancho*k, util);
+      return pdf;
+    }
     let restante = alto, y = margen;
     pdf.addImage(imgData, 'PNG', margen, y, ancho, alto);
     restante -= (altoHoja - margen*2);
@@ -18007,12 +19065,7 @@ async function downloadReceiptPDF(btn){
       pdf.addImage(imgData, 'PNG', margen, y + margen, ancho, alto);
       restante -= (altoHoja - margen*2);
     }
-    pdf.save('recibo-centro-psicologico-'+todayISO()+'.pdf');
-  }catch(e){
-    console.error(e);
-    alert('No se pudo generar el PDF automáticamente (posiblemente falta conexión a internet para cargar el generador). Usa el botón "Imprimir" y elige "Guardar como PDF" en el diálogo de impresión — el resultado es igual de bueno.');
-  } finally {
-    if(btn){ btn.disabled=false; btn.textContent = original; }
+    return pdf;
   }
 }
 /* WhatsApp no permite adjuntar un archivo desde un enlace: lo único que se
@@ -18693,7 +19746,7 @@ function viewFinanzas(){
           <tr><td style="color:var(--muted)">− Parte de los profesionales</td><td style="text-align:right;color:var(--muted)">−${fmtMoney(parteProfesionales)}</td></tr>
           <tr style="border-top:2px solid var(--line)"><td><b>= Ingreso del centro</b></td><td style="text-align:right"><b>${fmtMoney(ingresoProfesionales)}</b></td></tr>
           <tr><td>+ Productos adicionales</td><td style="text-align:right">${fmtMoney(ingresoProductos)}</td></tr>
-          ${otrosIngresos>0? `<tr><td>+ Otros ingresos (charlas, talleres, empresas)</td><td style="text-align:right">${fmtMoney(otrosIngresos)}</td></tr>`:""}
+          ${otrosIngresos>0? `<tr><td>+ Otros ingresos (charlas, talleres, empresas, alquiler de sillas)</td><td style="text-align:right">${fmtMoney(otrosIngresos)}</td></tr>`:""}
         </table>
         <p class="hint"><b>Por eso Pagos y Finanzas dan números distintos, y los dos están bien:</b>
           en <b>Pagos</b> ves todo el dinero que entró por recepción (${fmtMoney(cobradoPacientesMes)} este mes);
@@ -19434,6 +20487,7 @@ function viewAlertas(){
   return `
     <div class="sectiontitle"><h2>Alertas y avisos</h2></div>
     ${bloqueDeOtroConsultorio()}
+    ${bloqueDeSillas()}
     ${bloqueDePlanesPorActivar()}
     ${avisoDeBajas()}
     ${avisoDeHabilitacion()}
@@ -27437,8 +28491,8 @@ function bloqueCascada(mes, verPersonal){
         <table>
           ${fila('Ingreso del centro este mes', c.ingresoCentro)}
           ${c.ingresoProductos>0? fila("Productos adicionales", c.ingresoProductos) : ""}
-          ${c.otrosIngresos>0? fila("Otros ingresos (charlas, talleres)", c.otrosIngresos) : ""}
-          ${c.otrosIngresos>0? fila("Otros ingresos (charlas, talleres)", c.otrosIngresos) : ""}
+          ${c.otrosIngresos>0? fila("Otros ingresos (charlas, talleres, sillas)", c.otrosIngresos) : ""}
+          ${c.otrosIngresos>0? fila("Otros ingresos (charlas, talleres, sillas)", c.otrosIngresos) : ""}
           ${fila('Gastos fijos del centro', c.gastosCentro.fijos, '−', true)}
           ${fila('Gastos variables del mes', c.gastosCentro.variables, '−', true)}
           ${fila('Cuotas de deudas del consultorio', c.deudasCentro.total, '−', true)}
@@ -28549,6 +29603,9 @@ function toggleQuickFab(force){
   if(!fab) return;
   const open = force!==undefined? force : !fab.classList.contains('open');
   fab.classList.toggle('open', open);
+  // El pedido de sillas solo para quien ve la plata del centro.
+  const sil = document.getElementById('quickFabSillas');
+  if(sil) sil.style.display = (typeof puedoUsarSillas === 'function' && puedoUsarSillas() && puedoEditarSillas()) ? '' : 'none';
   document.getElementById('quickFabBtn').setAttribute('aria-expanded', String(open));
 }
 function closeQuickFab(){ toggleQuickFab(false); }
@@ -28564,6 +29621,7 @@ function abrirFormularioDeRegistro(tabId, formId, focusId, limpiarEdicion){
   }, 120);
 }
 function quickNewPatient(){ abrirFormularioDeRegistro('pacientes','patientForm','pf_name', ()=>{ editingPatientId = null; }); }
+function quickNewSillas(){ closeQuickFab(); nuevoPedidoSillas(); }
 function quickNewTaller(){ abrirFormularioDeRegistro('talleres','tallerForm','tf_name', ()=>{ editingTallerId = null; }); }
 
 document.addEventListener('click', e=>{
@@ -31347,6 +32405,7 @@ function cajaEnlaceMaterial(info, dias, omitidos){
   const wa = waLink(tel, texto);
   const mail = mailLink(correo, `Material de trabajo — ${p.name}`, texto);
   const sirve = enlaceSirveAfuera();
+  window._envioMaterial = {patientId: p.id, texto, asunto: `Material de trabajo — ${p.name}`};
 
   return `<div class="card" style="margin-top:14px;border-color:${sirve?'#bcd9c8':'#e7c3b6'};
               background:${sirve?'#f4faf6':'#fdf3ef'}">
@@ -31363,14 +32422,46 @@ function cajaEnlaceMaterial(info, dias, omitidos){
       <button class="btn small secondary" onclick="copyToClipboard(document.getElementById('mt_url').value, this)">Copiar</button>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      ${wa? `<a class="btn" href="${wa}" target="_blank" rel="noopener">Enviar por WhatsApp</a>`:''}
-      ${mail? `<a class="btn secondary" href="${mail}">Enviar por correo</a>`:''}
+      <button class="btn" onclick="enviarAlPaciente('wa')">Enviar por WhatsApp</button>
+      <button class="btn secondary" onclick="enviarAlPaciente('correo')">Enviar por correo</button>
     </div>
-    ${(!wa && !mail)? `<p class="hint alert">${esc(p.name)} no tiene teléfono ni correo
-      registrado: copia el enlace y mándalo por donde prefieras.</p>`:''}
-    ${(!mail && wa)? `<p class="hint">Si quieres mandarlo por correo, anota primero el
-      correo en la ficha del paciente.</p>`:''}
+    ${(!wa && !mail)? `<p class="hint">${esc(p.name)} no tiene teléfono ni correo en su ficha:
+      al tocar un botón te lo pido y lo dejo guardado.</p>`:''}
   </div>`;
+}
+
+/* Los botones de envío NUNCA se esconden. Escondidos, la persona creía que el
+   material «no se podía mandar» (pasó igual con la proforma de las sillas).
+   Si falta el celular o el correo se pide en el momento, se abre el envío y
+   el dato queda en la ficha —del apoderado si es menor— para la próxima. */
+async function contactoDelPaciente(p, tipo){
+  const esTel = tipo === 'wa';
+  const campo = esTel ? (p.isMinor ? 'guardianPhone' : 'phone')
+                      : (p.isMinor ? 'guardianEmail' : 'email');
+  const actual = esTel ? p[campo] : (p.isMinor ? (p.guardianEmail || p.email) : p.email);
+  const valido = v => esTel ? !!waLink(v, 'x') : !!mailLink(v, 'x', 'x');
+  if(valido(actual)) return {valor: actual, guardar: null};
+  const aQuien = p.isMinor ? `el apoderado de ${p.name}` : p.name;
+  const v = prompt((esTel ? `Escribe el WhatsApp de ${aQuien} (9 dígitos):`
+                          : `Escribe el correo de ${aQuien}:`), actual || '');
+  if(v === null) return null;
+  if(!valido(v.trim())){
+    alert(esTel ? 'Ese número no es válido: un celular tiene 9 dígitos.' : 'Ese correo no es válido.');
+    return null;
+  }
+  return {valor: v.trim(), guardar: async () => {
+    const antes = p[campo]; p[campo] = v.trim();
+    if(await setColl('patients', DB.patients)) showToast('Lo dejé guardado en la ficha.');
+    else p[campo] = antes;
+  }};
+}
+async function enviarAlPaciente(tipo){
+  const env = window._envioMaterial; if(!env) return;
+  const p = DB.patients.find(x => x.id === env.patientId); if(!p) return;
+  const c = await contactoDelPaciente(p, tipo); if(!c) return;
+  if(tipo === 'wa') window.open(waLink(c.valor, env.texto), '_blank', 'noopener');
+  else location.href = mailLink(c.valor, env.asunto, env.texto);
+  if(c.guardar) await c.guardar();
 }
 
 /* --- Lo que ya se entregó ------------------------------------------ */
@@ -31450,7 +32541,6 @@ function recordarMaterial(id){
   if(!e) return;
   const p = DB.patients.find(x=>x.id===e.patientId);
   if(!p){ alert('No encuentro al paciente.'); return; }
-  const tel = p.isMinor ? p.guardianPhone : p.phone;
   const quien = p.isMinor ? (p.guardianName||'Estimado(a)') : p.name;
   const dias = diasDesde(e.entregadaEn);
   const texto = `Hola ${quien}, soy del Centro Psicológico MAGUSA.\n\n`
@@ -31459,9 +32549,8 @@ function recordarMaterial(id){
     + ` y veo que todavía no lo ha podido abrir. ¿Le llegó bien el enlace?\n\n`
     + `Si lo perdió o no le abre, dígame y se lo vuelvo a enviar. Nos ayuda mucho para `
     + `la siguiente sesión.`;
-  const wa = waLink(tel, texto);
-  if(!wa){ alert(`${p.name} no tiene teléfono registrado. Anótalo en su ficha.`); return; }
-  window.open(wa, '_blank', 'noopener');
+  window._envioMaterial = {patientId: p.id, texto, asunto: `Material de trabajo — ${p.name}`};
+  enviarAlPaciente('wa');
 }
 
 function diasDesde(iso){
@@ -31739,7 +32828,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-09p · otros consultorios: solo para no cruzar la agenda, con tiempo de traslado';
+const PANEL_VERSION = 'v2026-12-10f · sillas 1 hoja';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

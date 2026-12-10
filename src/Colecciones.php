@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Centro;
 
+use Centro\Repos\AlquilerSillas;
 use Centro\Repos\Asistencia;
 use Centro\Repos\AtencionesExternas;
 use Centro\Repos\AuthConfig;
@@ -62,6 +63,8 @@ final class Colecciones
         // Lo que una profesional atiende en otro consultorio (db/44): va
         // después de las citas, contra las que se comprueba el cruce.
         'atencionesExternas',
+        // El alquiler de sillas (db/49) no depende de nada del centro.
+        'alquilerSillas',
     ];
 
     /**
@@ -113,6 +116,9 @@ final class Colecciones
         // escribe con los mismos permisos que las citas. Quién ve cada
         // fila entera lo decide el repositorio (solo la dueña).
         'atencionesExternas' => ['citas.ver',       'citas.editar'],
+        // El alquiler de sillas es plata del centro: lo ve quien ve los
+        // pagos y lo anota quien los registra.
+        'alquilerSillas'     => ['pagos.ver',       'pagos.registrar'],
     ];
 
     /**
@@ -194,6 +200,7 @@ final class Colecciones
             'materialEntregas' => new MaterialEntregas(),
             'practicanteInvitaciones' => new InvitacionesPracticante(),
             'atencionesExternas' => new AtencionesExternas(),
+            'alquilerSillas' => new AlquilerSillas(),
             default          => null,
         };
     }

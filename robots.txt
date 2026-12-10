@@ -1,0 +1,4 @@
+# Panel interno del centro: nada de aqui debe salir en buscadores.
+# Al centro se le encuentra por su pagina web.
+User-agent: *
+Disallow: /
