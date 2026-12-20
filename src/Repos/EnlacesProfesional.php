@@ -149,14 +149,13 @@ final class EnlacesProfesional
         $horario = [];
         foreach (Database::todos(
             'SELECT dia_semana, hora_inicio, hora_fin, activo
-               FROM persona_horarios WHERE persona_id = ? AND rol = ?',
+               FROM persona_horarios WHERE persona_id = ? AND rol = ? ORDER BY hora_inicio',
             [$personaId, 'Profesional']
         ) as $h) {
-            $horario[Personas::diasInverso()[(int) $h['dia_semana']]] = [
-                'asiste' => (int) $h['activo'] === 1,
-                'desde'  => substr((string) $h['hora_inicio'], 0, 5),
-                'hasta'  => substr((string) $h['hora_fin'], 0, 5),
-            ];
+            $dia = Personas::diasInverso()[(int) $h['dia_semana']];
+            $horario[$dia] ??= ['asiste' => (int) $h['activo'] === 1, 'turnos' => []];
+            $horario[$dia]['turnos'][] = ['desde' => substr((string) $h['hora_inicio'], 0, 5),
+                                          'hasta' => substr((string) $h['hora_fin'], 0, 5)];
         }
         $dni = (string) ($f['documento'] ?? '');
         return [
@@ -227,13 +226,26 @@ final class EnlacesProfesional
         foreach (Personas::DIAS as $dia => $_) {
             $h = is_array($horario[$dia] ?? null) ? $horario[$dia] : [];
             $asiste = !empty($h['asiste']);
-            $desde  = R::hora($h['desde'] ?? null) ?? '09:00';
-            $hasta  = R::hora($h['hasta'] ?? null) ?? '18:00';
-            if ($asiste && $hasta <= $desde) {
-                throw new RuntimeException("El {$dia} la hora de salida tiene que ser después de la de entrada.");
+            // Sin 'turnos' llega de una página abierta desde antes.
+            $conTurnos = is_array($h['turnos'] ?? null) && $h['turnos'] !== [];
+            $turnos = [];
+            foreach ($conTurnos ? $h['turnos'] : [$h] as $t) {
+                $desde = R::hora($t['desde'] ?? null) ?? '09:00';
+                $hasta = R::hora($t['hasta'] ?? null) ?? '18:00';
+                if ($asiste && $hasta <= $desde) {
+                    throw new RuntimeException("El {$dia} la hora de salida tiene que ser después de la de entrada.");
+                }
+                $turnos[] = ['start' => substr($desde, 0, 5), 'end' => substr($hasta, 0, 5)];
+            }
+            usort($turnos, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
+            foreach ($turnos as $i => $t) {
+                if ($asiste && $i > 0 && $t['start'] < $turnos[$i - 1]['end']) {
+                    throw new RuntimeException("El {$dia} tiene dos turnos que se pisan. Revisa las horas.");
+                }
             }
             $algunDia = $algunDia || $asiste;
-            $semana[$dia] = ['active' => $asiste, 'start' => $desde, 'end' => $hasta];
+            $semana[$dia] = ['active' => $asiste, 'start' => $turnos[0]['start'], 'end' => $turnos[count($turnos) - 1]['end']]
+                          + ($conTurnos ? ['turnos' => $turnos] : []);
         }
         if (!$algunDia) {
             throw new RuntimeException('Marca por lo menos un día en que puedas atender.');

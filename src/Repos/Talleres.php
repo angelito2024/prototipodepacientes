@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Centro\Repos;
 
+use Centro\Auth;
 use Centro\Database;
 use Centro\Repositorio;
 
@@ -44,6 +45,10 @@ final class Talleres extends Repositorio
         $sesiones     = $this->leerSesiones();
         $participantes = $this->leerParticipantes();
 
+        // Los inscritos y lo que paga cada uno son de quien lleva los
+        // talleres; a la profesional le llegan solo los que dicta ella.
+        $todos = Auth::veTodoElCentro() || Auth::puede('talleres.editar');
+
         $salida = [];
         foreach (Database::todos(
             'SELECT t.id, t.uid, t.nombre, t.tipo, t.modo_cobro, t.cliente_nombre,
@@ -53,8 +58,9 @@ final class Talleres extends Repositorio
                     pro.uid AS profesional_uid
                FROM talleres t
                LEFT JOIN personas pro ON pro.id = t.profesional_id
-              WHERE t.eliminado_en IS NULL
-              ORDER BY t.fecha_inicio, t.id'
+              WHERE t.eliminado_en IS NULL AND (? = 1 OR t.profesional_id = ?)
+              ORDER BY t.fecha_inicio, t.id',
+            [$todos ? 1 : 0, Auth::personaId() ?? -1]
         ) as $f) {
             $id   = (int) $f['id'];
             $ses  = $sesiones[$id] ?? [];

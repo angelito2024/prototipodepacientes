@@ -50,6 +50,7 @@ final class Citas extends Repositorio
                     c.tipo_paciente, c.referido_por, c.observacion,
                     pac.uid AS paciente_uid, pro.uid AS profesional_uid,
                     pro.id AS profesional_persona_id,
+                    fic.profesional_id AS lo_atiende_hoy,
                     CASE WHEN co.descripcion IS NULL OR co.descripcion = ''
                          THEN co.nombre
                          ELSE CONCAT(co.nombre, ' (', co.descripcion, ')') END AS sala
@@ -57,6 +58,7 @@ final class Citas extends Repositorio
                JOIN personas pac ON pac.id = c.paciente_id
                JOIN personas pro ON pro.id = c.profesional_id
                LEFT JOIN consultorios co ON co.id = c.consultorio_id
+               LEFT JOIN pacientes fic ON fic.persona_id = c.paciente_id
               WHERE c.eliminado_en IS NULL
               ORDER BY c.inicio"
         );
@@ -112,7 +114,12 @@ final class Citas extends Repositorio
 
             if (!$veTodo) {
                 $esMia = $miPersona !== null
-                    && (int) $f['profesional_persona_id'] === $miPersona;
+                    // También las que le dio un colega a un paciente que
+                    // ahora es suyo: sin ellas, al recibirlo por un
+                    // traspaso parecería que nunca vino. Solo se leen:
+                    // guardar() no toca lo que atendió otra.
+                    && ((int) $f['profesional_persona_id'] === $miPersona
+                        || (int) ($f['lo_atiende_hoy'] ?? 0) === $miPersona);
                 if (!$esMia) {
                     // Lo mínimo para que la agenda no se pise: cuándo,
                     // cuánto dura y qué sala. De quién es, no se dice.

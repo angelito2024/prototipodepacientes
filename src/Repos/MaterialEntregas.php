@@ -32,6 +32,7 @@ final class MaterialEntregas extends Repositorio
 
     public function leer(): array
     {
+        [$solo, $par] = Auth::soloMisPacientes('e.paciente_id');
         $filas = Database::todos(
             "SELECT e.uid, e.titulo, e.mensaje, e.via, e.entregada_en, e.expira_en,
                     e.abierta_en, e.n_aperturas, e.anulada_en,
@@ -40,7 +41,9 @@ final class MaterialEntregas extends Repositorio
                FROM material_entrega e
                JOIN personas pac  ON pac.id = e.paciente_id
           LEFT JOIN personas pro  ON pro.id = e.profesional_id
-              ORDER BY e.entregada_en DESC"
+              WHERE 1 = 1 $solo
+              ORDER BY e.entregada_en DESC",
+            $par
         );
         if ($filas === []) {
             return [];
@@ -91,23 +94,24 @@ final class MaterialEntregas extends Repositorio
         if (!is_array($valor)) {
             return;
         }
+        [$solo, $par] = Auth::soloMisPacientes('paciente_id');
         foreach ($valor as $e) {
             if (!is_array($e) || empty($e['id'])) {
                 continue;
             }
             if (!empty($e['anular'])) {
                 Database::query(
-                    'UPDATE material_entrega SET anulada_en = NOW() WHERE uid = ? AND anulada_en IS NULL',
-                    [(string) $e['id']]
+                    "UPDATE material_entrega SET anulada_en = NOW() WHERE uid = ? AND anulada_en IS NULL $solo",
+                    [(string) $e['id'], ...$par]
                 );
                 continue;
             }
             Database::query(
-                'UPDATE material_entrega SET mensaje = ?, titulo = ? WHERE uid = ?',
+                "UPDATE material_entrega SET mensaje = ?, titulo = ? WHERE uid = ? $solo",
                 [
                     self::nz($e['mensaje'] ?? null),
                     self::nz($e['titulo'] ?? null),
-                    (string) $e['id'],
+                    (string) $e['id'], ...$par,
                 ]
             );
         }
@@ -142,6 +146,9 @@ final class MaterialEntregas extends Repositorio
         );
         if ($pacienteId === null) {
             throw new RuntimeException('Ese paciente no está en la base.');
+        }
+        if (!Auth::atiendeA((int) $pacienteId)) {
+            throw new RuntimeException('Ese paciente no está asignado a ti. Si tienes que atenderlo, pídele a administración que te lo pase.');
         }
         if ($materialUids === []) {
             throw new RuntimeException('No elegiste ningún material.');
@@ -219,8 +226,8 @@ final class MaterialEntregas extends Repositorio
     /** Vuelve a generar el enlace de una entrega, renovando el plazo. */
     public static function regenerarToken(string $uid, ?int $diasVigencia = null): array
     {
-        $fila = Database::uno('SELECT id, anulada_en FROM material_entrega WHERE uid = ?', [$uid]);
-        if ($fila === null) {
+        $fila = Database::uno('SELECT id, anulada_en, paciente_id FROM material_entrega WHERE uid = ?', [$uid]);
+        if ($fila === null || !Auth::atiendeA((int) $fila['paciente_id'])) {
             throw new RuntimeException('No encuentro esa entrega.');
         }
         if ($fila['anulada_en'] !== null) {

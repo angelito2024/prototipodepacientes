@@ -19,10 +19,12 @@ use Centro\Repositorio;
  *
  * Quién ve qué:
  *   · la dueña ve sus filas enteras (paciente, pago, observación);
- *   · quien administra el centro las ve como hora ocupada, con el nombre
- *     del consultorio y nada más — tiene que saberlo para no agendarle
- *     encima, y no tiene por qué saber a quién atiende allá ni cuánto
- *     cobra;
+ *   · la cuenta de administración ve además el NOMBRE del paciente: Luis
+ *     lo pidió el 20/12/2026 para llevar el control de su equipo. No le
+ *     llegan el DNI, el pago, la dirección ni la observación: son datos
+ *     de otro centro y no hacen falta para eso;
+ *   · recepción (ve el centro, no administra) solo la hora ocupada y el
+ *     consultorio, para no agendar encima;
  *   · las demás profesionales no las reciben: no es su agenda.
  */
 final class AtencionesExternas extends Repositorio
@@ -83,6 +85,9 @@ final class AtencionesExternas extends Repositorio
             return [];
         }
 
+        // Sin cuentas con clave no hay a quién limitar (ver veTodoElCentro).
+        $administra = $veTodo && (Auth::usuarioId() === null || Auth::puede('usuarios.editar'));
+
         $salida = [];
         foreach (Database::todos(
             'SELECT e.*, p.uid AS profesional_uid
@@ -113,8 +118,9 @@ final class AtencionesExternas extends Repositorio
                     'observacion' => (string) ($f['observacion'] ?? ''),
                 ];
             } elseif ($veTodo) {
-                // Solo la hora: el paciente y el pago son de ella.
-                $salida[] = $base + ['ajena' => true];
+                // El pago, el DNI y lo demás son de ella y no salen de aquí.
+                $salida[] = $base + ['ajena' => true]
+                    + ($administra ? ['nombre' => (string) $f['nombre']] : []);
             }
         }
         return $salida;

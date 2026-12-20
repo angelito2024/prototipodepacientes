@@ -23,6 +23,7 @@ use Centro\Auth;
 use Centro\Colecciones;
 use Centro\Database;
 use Centro\Http;
+use Centro\Movilidad;
 use Centro\Repos\Bajas;
 use Centro\Repos\Planes;
 
@@ -401,6 +402,15 @@ try {
         case 'guardar_mi_ficha':
             Auth::exigir();
             $pid = Auth::personaId();
+            // Vista previa: quien administra al equipo puede MIRAR la ficha
+            // de otra. Solo al leer; guardar sigue siendo cada quien la suya.
+            if ($accion === 'mi_ficha' && (string) ($_GET['de'] ?? '') !== '') {
+                if (!Auth::puede('profesionales.editar')) {
+                    Http::error('Solo administración puede ver la ficha de otra persona.', 403);
+                }
+                $otra = Database::valor('SELECT id FROM personas WHERE uid = ?', [(string) $_GET['de']]);
+                $pid = $otra === null ? null : (int) $otra;
+            }
             if ($pid === null || Database::valor(
                 'SELECT 1 FROM profesionales WHERE persona_id = ?', [$pid]) === null) {
                 Http::error('Esta cuenta no es de una profesional del centro.', 403);
@@ -520,6 +530,10 @@ try {
                 Http::error('Método no permitido.', 405);
             }
             Auth::exigir();
+            if (!Auth::puede('historia.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['accion' => $accion]);
+                Http::error('Tu usuario no puede hacer esto.', 403);
+            }
             $c = Http::cuerpo();
             try {
                 $r = \Centro\Repos\PruebaAplicaciones::asignar(
@@ -544,6 +558,10 @@ try {
                 Http::error('Método no permitido.', 405);
             }
             Auth::exigir();
+            if (!Auth::puede('historia.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['accion' => $accion]);
+                Http::error('Tu usuario no puede hacer esto.', 403);
+            }
             $c = Http::cuerpo();
             try {
                 $r = \Centro\Repos\PruebaAplicaciones::regenerarToken(
@@ -589,6 +607,10 @@ try {
                 Http::error('Método no permitido.', 405);
             }
             Auth::exigir();
+            if (!Auth::puede('historia.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['accion' => $accion]);
+                Http::error('Tu usuario no puede hacer esto.', 403);
+            }
             $c = Http::cuerpo();
             try {
                 $r = \Centro\Repos\MaterialEntregas::regenerarToken(
@@ -708,6 +730,34 @@ try {
             Http::ok(['hecho' => $r['hecho']]);
             break;
 
+        case 'movilidad_sillas':
+            // A cuántos km queda un pedido de sillas. El monto lo pone el
+            // panel, porque cambia con la cantidad de sillas. Con 'soloUbicar' solo busca un punto: así se fija
+            // en Ajustes de dónde salen las sillas.
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            Auth::exigir();
+            if (Auth::usuarioId() !== null && !Auth::puede('pagos.ver')) {
+                Http::error('No tienes acceso al alquiler de sillas.', 403);
+            }
+            $c = Http::cuerpo();
+            $p = Movilidad::ubicar(mb_substr((string) ($c['ubicacion'] ?? ''), 0, 500),
+                mb_substr((string) ($c['direccion'] ?? ''), 0, 300), mb_substr((string) ($c['distrito'] ?? ''), 0, 100));
+            if ($p === null) {
+                Http::error('No se encontró esa ubicación. Pídele su ubicación por WhatsApp y pégala en el campo del GPS.', 404);
+            }
+            if (!empty($c['soloUbicar'])) {
+                Http::ok(['punto' => $p]);
+            }
+            $o = Movilidad::origen();
+            if ($o === null) {
+                Http::error('Falta decir de dónde salen las sillas: ponlo en Ajustes, al final de esta pantalla.', 409);
+            }
+            $d = Movilidad::distancia($o, $p);
+            Http::ok(['punto' => $p, 'origen' => ['lat' => $o['lat'], 'lng' => $o['lng']]] + $d);
+            break;
+
         case 'planes':
             // La bandeja de planes. Administración ve los de todo el
             // centro; la profesional, los de sus pacientes.
@@ -764,14 +814,16 @@ try {
                         MIN(CASE WHEN ev.id IS NULL THEN DATE(c.inicio) END) AS mas_antigua
                    FROM citas c
                    JOIN personas per ON per.id = c.paciente_id
+                   JOIN pacientes fic ON fic.persona_id = c.paciente_id
                    LEFT JOIN hc_evoluciones ev ON ev.cita_id = c.id
                   WHERE c.estado = ? AND c.eliminado_en IS NULL
-                    AND (? = 1 OR c.profesional_id = ?)
+                    AND (? = 1 OR (c.profesional_id = ? AND fic.profesional_id = c.profesional_id))
                   GROUP BY per.uid, per.nombre_completo
                  HAVING sin_nota > 0
                   ORDER BY sin_nota DESC',
-                // La profesional ve solo las atenciones que dio ella: los
-                // nombres de los pacientes de sus colegas no le corresponden.
+                // La profesional ve solo las atenciones que dio ella y de
+                // pacientes que siguen siendo suyos: si pasaron a otra, ya
+                // no puede abrir esa historia.
                 ['Completada', Auth::veTodoElCentro() ? 1 : 0, Auth::personaId() ?? -1]
             );
             Http::ok(['ok' => true, 'pacientes' => array_map(static fn($f) => [

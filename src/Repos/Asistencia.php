@@ -29,15 +29,26 @@ final class Asistencia extends Repositorio
         return 'attendanceLog';
     }
 
+    /** La de sus pacientes y la suya; la del resto del equipo no es asunto de ella. */
+    private static function soloLoMio(string $col): array
+    {
+        [$sql, $par] = Auth::soloMisPacientes($col);
+        return $sql === '' ? ['', []]
+            : [' AND (' . substr($sql, 5) . " OR $col = ?)", [...$par, Auth::personaId() ?? -1]];
+    }
+
     public function leer(): array
     {
+        [$solo, $par] = self::soloLoMio('a.persona_id');
         $salida = [];
         foreach (Database::todos(
-            'SELECT a.uid, a.rol, a.fecha, a.tipo, a.nota,
+            "SELECT a.uid, a.rol, a.fecha, a.tipo, a.nota,
                     p.uid AS persona_uid, p.nombre_completo
                FROM asistencia_registros a
                JOIN personas p ON p.id = a.persona_id
-              ORDER BY a.fecha, a.id'
+              WHERE 1 = 1 $solo
+              ORDER BY a.fecha, a.id",
+            $par
         ) as $f) {
             $salida[] = [
                 'id'         => (string) $f['uid'],
@@ -71,6 +82,9 @@ final class Asistencia extends Repositorio
             if (!isset($personas[$personaUid]) || $fecha === null) {
                 continue;
             }
+            if (!Auth::atiendeA((int) $personas[$personaUid]) && (int) $personas[$personaUid] !== Auth::personaId()) {
+                continue;   // no es suyo: ni se crea ni se cambia
+            }
 
             $rol  = self::enum($item['personType'] ?? null, self::ROLES, 'Paciente');
             $tipo = self::enum($item['type'] ?? null, self::TIPOS, 'Puntual');
@@ -97,11 +111,13 @@ final class Asistencia extends Repositorio
             );
         }
 
-        $sql = 'DELETE FROM asistencia_registros WHERE 1=1';
-        $par = [];
+        // Se borra solo entre lo que se le mostró: lo demás falta en su
+        // lista porque nunca se le mandó, no porque lo haya quitado.
+        [$solo, $par] = self::soloLoMio('persona_id');
+        $sql = "DELETE FROM asistencia_registros WHERE 1=1 $solo";
         if ($uids !== []) {
             $sql .= ' AND (uid IS NULL OR uid NOT IN (' . implode(',', array_fill(0, count($uids), '?')) . '))';
-            $par = $uids;
+            $par = [...$par, ...$uids];
         }
         Database::query($sql, $par);
         $this->subirVersion();

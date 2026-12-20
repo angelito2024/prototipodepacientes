@@ -36,6 +36,18 @@ try {
         Http::error('Archivo no encontrado.', 404);
     }
 
+    // Un anexo de historia clínica lo abre solo quien puede ver esa
+    // historia, aunque tenga la dirección del archivo.
+    $duenos = Database::todos(
+        'SELECT DISTINCT h.paciente_id FROM hc_adjuntos x JOIN historias_clinicas h ON h.id = x.historia_id
+          WHERE x.archivo_id = ?', [(int) $a['id']]
+    );
+    if ($duenos !== [] && !Auth::veTodoElCentro()
+        && (!Auth::puede('historia.ver') || array_filter($duenos, static fn($d) => Auth::atiendeA((int) $d['paciente_id'])) === [])) {
+        Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['archivo' => $uuid], 'archivos');
+        Http::error('Ese archivo es de un paciente que no está asignado a ti.', 403);
+    }
+
     if ((int) $a['es_enlace'] === 1) {
         header('Location: ' . $a['url_externa'], true, 302);
         exit;

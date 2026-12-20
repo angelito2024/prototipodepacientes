@@ -263,6 +263,35 @@ final class Auth
         return self::puede('ver.todo');
     }
 
+    /**
+     * El pedazo de WHERE que deja solo los pacientes de quien pregunta.
+     *
+     * Quien no ve el centro entero recibe lo de SUS pacientes, los que
+     * tiene asignados en la ficha, y nada de los demás. Al pasarle uno
+     * (renuncia de un colega, cambio de psicóloga) se cambia esa
+     * asignación y con ella le llega todo lo suyo, sin tocar nada más.
+     *
+     * Toda colección que hable de pacientes tiene que usarlo al leer Y al
+     * guardar. Faltaba en las pruebas psicológicas: cualquier psicóloga
+     * recibía los resultados de los pacientes de las otras.
+     *
+     * @return array{0:string,1:list<int>}
+     */
+    public static function soloMisPacientes(string $columna): array
+    {
+        return self::veTodoElCentro() ? ['', []]
+            : [" AND $columna IN (SELECT persona_id FROM pacientes WHERE profesional_id = ?)", [self::personaId() ?? -1]];
+    }
+
+    /** ¿Es paciente suyo? */
+    public static function atiendeA(int $pacienteId): bool
+    {
+        return self::veTodoElCentro() || Database::valor(
+            'SELECT 1 FROM pacientes WHERE persona_id = ? AND profesional_id = ?',
+            [$pacienteId, self::personaId() ?? -1]
+        ) !== null;
+    }
+
     /** ¿Está activado el acceso con clave? (hay al menos un usuario activo) */
     public static function habilitado(): bool
     {

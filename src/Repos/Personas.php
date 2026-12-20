@@ -172,10 +172,47 @@ final class Personas
         }
     }
 
-    /** Guarda el horario semanal del panel como filas de persona_horarios. */
+    /** Los turnos de un día, en orden, sin los imposibles y sin que se pisen. */
+    public static function turnosLimpios(array $turnos): array
+    {
+        $ok = [];
+        foreach ($turnos as $t) {
+            $ini = is_array($t) ? R::hora($t['start'] ?? null) : null;
+            $fin = is_array($t) ? R::hora($t['end'] ?? null) : null;
+            if ($ini !== null && $fin !== null && $fin > $ini) {
+                $ok[] = [$ini, $fin];
+            }
+        }
+        sort($ok);
+        $salida = [];
+        foreach ($ok as [$ini, $fin]) {
+            $u = count($salida) - 1;
+            if ($u >= 0 && $ini <= $salida[$u][1]) {
+                $salida[$u][1] = max($salida[$u][1], $fin);   // se pisan: son uno solo
+            } else {
+                $salida[] = [$ini, $fin];
+            }
+        }
+        return array_slice($salida, 0, 4);
+    }
+
+    /**
+     * Guarda el horario semanal del panel como filas de persona_horarios:
+     * una por turno. Quien trabaja de 8 a 13 en MAGUSA, se va a otro lugar
+     * y vuelve a las 16 tiene dos filas ese día, y el hueco del medio no
+     * es hora suya de aquí.
+     */
     public static function guardarHorario(int $personaId, string $rol, mixed $weeklySchedule): void
     {
-        Database::query(
+        $tenia = [];
+        foreach (Database::todos(
+            'SELECT dia_semana, hora_inicio, hora_fin FROM persona_horarios
+              WHERE persona_id = ? AND rol = ? AND activo = 1 ORDER BY hora_inicio',
+            [$personaId, $rol]
+        ) as $f) {
+            $tenia[(int) $f['dia_semana']][] = ['start' => substr((string) $f['hora_inicio'], 0, 5),
+                                                'end'   => substr((string) $f['hora_fin'], 0, 5)];
+        }        Database::query(
             'DELETE FROM persona_horarios WHERE persona_id = ? AND rol = ?',
             [$personaId, $rol]
         );
@@ -187,15 +224,22 @@ final class Personas
             if (!is_array($d)) {
                 continue;
             }
-            $ini = R::hora($d['start'] ?? null) ?? '09:00';
-            $fin = R::hora($d['end'] ?? null) ?? '18:00';
-            if ($fin <= $ini) {
-                continue;                       // chk_horario_rango
+            $activo = R::bool($d['active'] ?? false);
+            $corrido = ['start' => $d['start'] ?? '09:00', 'end' => $d['end'] ?? '18:00'];
+            $turnos = is_array($d['turnos'] ?? null) && $activo ? $d['turnos'] : [$corrido];
+            // Una pantalla abierta desde antes no conoce los turnos y manda
+            // solo el principio y el fin del día: si son los mismos que hay,
+            // no los cambió ella, y guardarlos borraría el hueco del medio.
+            $hay = $tenia[$iso] ?? [];
+            if (!isset($d['turnos']) && $activo && count($hay) > 1
+                && substr((string) $corrido['start'], 0, 5) === $hay[0]['start']
+                && substr((string) $corrido['end'], 0, 5) === $hay[count($hay) - 1]['end']) {
+                $turnos = $hay;
             }
-            Database::query(
+            foreach (self::turnosLimpios($turnos) as [$ini, $fin]) Database::query(
                 'INSERT INTO persona_horarios (persona_id, rol, dia_semana, hora_inicio, hora_fin, activo)
                  VALUES (?, ?, ?, ?, ?, ?)',
-                [$personaId, $rol, $iso, $ini, $fin, R::bool($d['active'] ?? false)]
+                [$personaId, $rol, $iso, $ini, $fin, $activo]
             );
         }
     }
@@ -209,17 +253,20 @@ final class Personas
             'SELECT p.uid, h.dia_semana, h.hora_inicio, h.hora_fin, h.activo
                FROM persona_horarios h
                JOIN personas p ON p.id = h.persona_id
-              WHERE h.rol = ?',
+              WHERE h.rol = ?
+              ORDER BY h.hora_inicio',
             [$rol]
         );
         foreach ($filas as $f) {
             $uid = (string) $f['uid'];
             $out[$uid] ??= [];
-            $out[$uid][$inverso[(int) $f['dia_semana']]] = [
-                'active' => (int) $f['activo'] === 1,
-                'start'  => substr((string) $f['hora_inicio'], 0, 5),
-                'end'    => substr((string) $f['hora_fin'], 0, 5),
-            ];
+            $dia = $inverso[(int) $f['dia_semana']];
+            $t = ['start' => substr((string) $f['hora_inicio'], 0, 5), 'end' => substr((string) $f['hora_fin'], 0, 5)];
+            // start y end siguen siendo el principio y el fin del día; las
+            // horas en que de verdad está son las de 'turnos'.
+            $out[$uid][$dia] ??= ['active' => (int) $f['activo'] === 1, 'start' => $t['start'], 'end' => $t['end'], 'turnos' => []];
+            $out[$uid][$dia]['end'] = max($out[$uid][$dia]['end'], $t['end']);
+            $out[$uid][$dia]['turnos'][] = $t;
         }
         return $out;
     }

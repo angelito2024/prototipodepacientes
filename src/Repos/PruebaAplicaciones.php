@@ -46,6 +46,7 @@ final class PruebaAplicaciones extends Repositorio
 
     public function leer(): array
     {
+        [$solo, $par] = Auth::soloMisPacientes('a.paciente_id');
         $filas = Database::todos(
             "SELECT a.uid, a.estado, a.asignada_en, a.abierta_en, a.terminada_en, a.expira_en,
                     a.n_respondidos, a.resultado, a.observaciones, a.segundos_total, a.notas,
@@ -57,7 +58,9 @@ final class PruebaAplicaciones extends Repositorio
                JOIN pruebas p     ON p.id = a.prueba_id
                JOIN personas pac  ON pac.id = a.paciente_id
           LEFT JOIN personas pro  ON pro.id = a.profesional_id
-              ORDER BY a.asignada_en DESC"
+              WHERE 1 = 1 $solo
+              ORDER BY a.asignada_en DESC",
+            $par
         );
         return array_map(static function (array $f): array {
             return [
@@ -98,6 +101,7 @@ final class PruebaAplicaciones extends Repositorio
         if (!is_array($valor)) {
             return;
         }
+        [$solo, $par] = Auth::soloMisPacientes('paciente_id');
         foreach ($valor as $a) {
             if (!is_array($a) || empty($a['id'])) {
                 continue;
@@ -106,13 +110,13 @@ final class PruebaAplicaciones extends Repositorio
             if ($estado !== null) {
                 Database::query(
                     "UPDATE prueba_aplicacion SET estado = 'anulada', observaciones = ?
-                      WHERE uid = ? AND estado <> 'terminada'",
-                    [$a['observaciones'] ?? null, (string) $a['id']]
+                      WHERE uid = ? AND estado <> 'terminada' $solo",
+                    [$a['observaciones'] ?? null, (string) $a['id'], ...$par]
                 );
             } else {
                 Database::query(
-                    'UPDATE prueba_aplicacion SET observaciones = ? WHERE uid = ?',
-                    [$a['observaciones'] ?? null, (string) $a['id']]
+                    "UPDATE prueba_aplicacion SET observaciones = ? WHERE uid = ? $solo",
+                    [$a['observaciones'] ?? null, (string) $a['id'], ...$par]
                 );
             }
         }
@@ -144,6 +148,9 @@ final class PruebaAplicaciones extends Repositorio
         );
         if ($pacienteId === null) {
             throw new RuntimeException('Ese paciente no está en la base.');
+        }
+        if (!Auth::atiendeA((int) $pacienteId)) {
+            throw new RuntimeException('Ese paciente no está asignado a ti. Si tienes que atenderlo, pídele a administración que te lo pase.');
         }
         $profesionalId = null;
         if ($profesionalUid !== null && $profesionalUid !== '') {
@@ -183,9 +190,9 @@ final class PruebaAplicaciones extends Repositorio
     public static function regenerarToken(string $uid, ?int $diasVigencia = null): array
     {
         $fila = Database::uno(
-            'SELECT id, estado FROM prueba_aplicacion WHERE uid = ?', [$uid]
+            'SELECT id, estado, paciente_id FROM prueba_aplicacion WHERE uid = ?', [$uid]
         );
-        if ($fila === null) {
+        if ($fila === null || !Auth::atiendeA((int) $fila['paciente_id'])) {
             throw new RuntimeException('No encuentro esa aplicación.');
         }
         if ($fila['estado'] === 'terminada') {

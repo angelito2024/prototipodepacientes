@@ -40,7 +40,7 @@ final class AlquilerSillas extends Repositorio
 
     public function leer(): array
     {
-        $cfg = Database::uno('SELECT sillas_propias, precio_sugerido FROM alquiler_sillas_config WHERE id = 1') ?? [];
+        $cfg = Database::uno('SELECT * FROM alquiler_sillas_config WHERE id = 1') ?? [];
 
         $pagos = [];
         foreach (Database::todos(
@@ -95,6 +95,16 @@ final class AlquilerSillas extends Repositorio
         return [
             'stock'          => (int) ($cfg['sillas_propias'] ?? 70),
             'precioSugerido' => isset($cfg['precio_sugerido']) ? (float) $cfg['precio_sugerido'] : null,
+            // De dónde salen las sillas y la tarifa de la movilidad (db/50).
+            'movilidad'      => [
+                'origen' => (string) ($cfg['origen_texto'] ?? ''),
+                'lat'    => isset($cfg['origen_lat']) ? (float) $cfg['origen_lat'] : null,
+                'lng'    => isset($cfg['origen_lng']) ? (float) $cfg['origen_lng'] : null,
+                'base'   => isset($cfg['movilidad_base']) ? (float) $cfg['movilidad_base'] : null,
+                'porKm'  => isset($cfg['movilidad_km']) ? (float) $cfg['movilidad_km'] : null,
+                'gratisKm'     => isset($cfg['movilidad_gratis_km']) ? (float) $cfg['movilidad_gratis_km'] : null,
+                'gratisSillas' => isset($cfg['movilidad_gratis_sillas']) ? (int) $cfg['movilidad_gratis_sillas'] : null,
+            ],
             'pedidos'        => $pedidos,
         ];
     }
@@ -114,6 +124,25 @@ final class AlquilerSillas extends Repositorio
                  ON DUPLICATE KEY UPDATE sillas_propias = VALUES(sillas_propias),
                                          precio_sugerido = VALUES(precio_sugerido)',
                 [$stock, $precio > 0 ? $precio : null]
+            );
+        }
+
+        // Solo cuando se manda: guardar un pedido no toca estos ajustes.
+        if (is_array($valor['movilidad'] ?? null)) {
+            $m = $valor['movilidad'];
+            $punto = is_numeric($m['lat'] ?? null) && is_numeric($m['lng'] ?? null);
+            $base = self::num($m['base'] ?? 0);
+            $km = self::num($m['porKm'] ?? 0);
+            $gKm = self::num($m['gratisKm'] ?? 0);
+            $gSi = self::ent($m['gratisSillas'] ?? 0);
+            Database::query(
+                'UPDATE alquiler_sillas_config SET origen_texto = ?, origen_lat = ?, origen_lng = ?,
+                        movilidad_base = ?, movilidad_km = ?,
+                        movilidad_gratis_km = ?, movilidad_gratis_sillas = ? WHERE id = 1',
+                [self::nz(mb_substr(self::txt($m['origen'] ?? ''), 0, 500)),
+                 $punto ? (float) $m['lat'] : null, $punto ? (float) $m['lng'] : null,
+                 $base > 0 ? $base : null, $km > 0 ? $km : null,
+                 $gKm > 0 ? min($gKm, 999) : null, $gSi > 0 ? min($gSi, 60000) : null]
             );
         }
 

@@ -101,6 +101,21 @@ final class Bajas
             return ['ok' => false, 'error' => 'Falta decir qué se quiere dar de baja.'];
         }
 
+        // Las citas de otras le llegan como hora ocupada, con su
+        // identificador: sin esto podría sacar de la agenda una ajena.
+        if (!Auth::veTodoElCentro()) {
+            $suya = match ($coleccion) {
+                'appointments' => Auth::puede('citas.editar') && Database::valor(
+                    'SELECT 1 FROM citas WHERE uid = ? AND profesional_id = ?', [$filaUid, Auth::personaId() ?? -1]) !== null,
+                'payments'     => Auth::puede('pagos.registrar'),
+                'talleres'     => Auth::puede('talleres.editar'),
+                default        => Auth::puede('config.editar'),
+            };
+            if (!$suya) {
+                return ['ok' => false, 'error' => 'Eso no es tuyo: si hay que darlo de baja, avísale a administración.'];
+            }
+        }
+
         // Sin motivo no se pide. El administrador va a llamar al
         // profesional, y «quiere borrar algo» no es una conversación:
         // tiene que poder leer por qué antes de marcar el número.

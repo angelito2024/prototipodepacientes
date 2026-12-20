@@ -593,12 +593,15 @@ final class Historia extends Repositorio
             return ['ok' => false, 'error' => 'Nota de evolución no válida.'];
         }
         $fila = Database::uno(
-            'SELECT id, firmado_en, subjetivo, objetivo, analisis, plan
-               FROM hc_evoluciones WHERE id = ?',
+            'SELECT e.id, e.firmado_en, e.subjetivo, e.objetivo, e.analisis, e.plan, h.paciente_id
+               FROM hc_evoluciones e JOIN historias_clinicas h ON h.id = e.historia_id WHERE e.id = ?',
             [$id]
         );
         if ($fila === null) {
             return ['ok' => false, 'error' => 'Esa nota de evolución ya no existe.'];
+        }
+        if (!\Centro\Auth::atiendeA((int) $fila['paciente_id'])) {
+            return ['ok' => false, 'error' => 'Ese paciente no está asignado a ti: no puedes firmar en su historia.'];
         }
         if ($fila['firmado_en'] !== null) {
             return ['ok' => false, 'error' => 'Esa nota ya estaba firmada el '

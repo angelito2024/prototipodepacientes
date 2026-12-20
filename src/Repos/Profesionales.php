@@ -13,7 +13,7 @@ final class Profesionales extends Repositorio
     private const MODELOS = ['Comisión','Alquiler de espacio','Planilla','Honorarios'];
     /** Cada cuánto se le liquida. 'A convenir' es para quien no tiene
      *  acuerdo fijo: se le paga cuando se coordina, sin períodos. */
-    private const FRECUENCIAS = ['Semanal', 'Quincenal', 'Mensual', 'A convenir'];
+    private const FRECUENCIAS = ['Diario', 'Por paciente', 'Semanal', 'Quincenal', 'Mensual', 'A convenir'];
 
     private const MODOS   = ['Por paciente','Por dia','Mensual'];
 
@@ -212,7 +212,7 @@ final class Profesionales extends Repositorio
                     pago_presencial=VALUES(pago_presencial),
                     pago_colegio=VALUES(pago_colegio),
                     centro_colegio=VALUES(centro_colegio),
-                    liquidaciones_json=VALUES(liquidaciones_json),
+                    liquidaciones_json=COALESCE(VALUES(liquidaciones_json), liquidaciones_json),
                     alquiler_modo=VALUES(alquiler_modo),
                     alquiler_tarifa=VALUES(alquiler_tarifa),
                     horario_texto=VALUES(horario_texto),
@@ -248,10 +248,10 @@ final class Profesionales extends Repositorio
                     self::num($item['amountToPay'] ?? 0),
                     self::bool($item['paid'] ?? true),
                     self::fecha($item['lastSettledDate'] ?? null),
-                    json_encode(
-                        is_array($item['liquidaciones'] ?? null) ? $item['liquidaciones'] : [],
-                        JSON_UNESCAPED_UNICODE
-                    ),
+                    // Si no viene la lista no es que no haya pagos: es que esa
+                    // pantalla no la mandó. Nulo = se queda la que hay.
+                    is_array($item['liquidaciones'] ?? null)
+                        ? json_encode($item['liquidaciones'], JSON_UNESCAPED_UNICODE) : null,
                     self::enum($item['frecuenciaPago'] ?? null, self::FRECUENCIAS, 'Mensual'),
                     self::diaDelMes($item['diaPago'] ?? null),
                     self::nz($item['yape'] ?? null),

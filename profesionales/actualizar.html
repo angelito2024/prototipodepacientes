@@ -43,7 +43,22 @@
   td.dia{font-size:14px;white-space:nowrap}
   td input[type=time]{padding:7px 8px}
   td input[type=checkbox]{width:20px;height:20px;accent-color:var(--acento)}
-  tr.off td input[type=time]{opacity:.45}
+  tr.off .turnos{opacity:.45}
+  .turno{display:flex;gap:6px;align-items:center;margin:3px 0}
+  .turno input[type=time]{flex:1;min-width:0}
+  .chico{border:1px solid var(--linea);background:transparent;color:inherit;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;width:auto;margin:0}
+  .fuera{font-size:12.5px;opacity:.75;margin:2px 0 0}
+  /* En el celular cada día va en bloque: el nombre y la casilla arriba, y
+     las horas debajo a todo el ancho. En tabla se salían de la pantalla. */
+  @media (max-width:560px){
+    .semana, .semana tbody{display:block}
+    .semana tr:first-child{display:none}
+    .semana tr{display:flex;flex-wrap:wrap;align-items:center;border-top:1px solid var(--linea);padding:8px 0}
+    .semana td{border:0;padding:2px 0}
+    .semana td.dia{flex:1;font-weight:700;font-size:15px}
+    .semana td:last-child{flex:0 0 100%}
+    .semana input[type=time]{padding:7px 5px}
+  }
   button{font:inherit;font-weight:600;border-radius:9px;
        border:1.5px solid var(--acento);background:var(--acento);color:#fff;
        padding:12px 18px;cursor:pointer;width:100%;margin-top:18px}
@@ -64,7 +79,7 @@
 </head>
 <body>
 <header><div class="cabecera">
-  <p class="titulo" id="titulo">Cargando…</p>
+  <p class="titulo" id="encabezado">Cargando…</p>
   <p class="sub" id="sub"></p>
 </div></header>
 <div class="caja" id="caja"></div>
@@ -76,7 +91,9 @@ const token = new URLSearchParams(location.search).get('t') || '';
    enlace ni vencimiento: la llave es su sesión, y puede volver cuando
    quiera a cambiar su horario. */
 const YO = new URLSearchParams(location.search).get('yo') === '1';
-const URL_ABRIR   = () => YO ? '../api/index.php?accion=mi_ficha'
+/* ?de=…: administración la está mirando en la vista previa. No guarda. */
+const DE = YO ? (new URLSearchParams(location.search).get('de') || '') : '';
+const URL_ABRIR   = () => YO ? '../api/index.php?accion=mi_ficha' + (DE ? '&de=' + encodeURIComponent(DE) : '')
                              : API + '?accion=abrir&t=' + encodeURIComponent(token);
 const URL_GUARDAR = () => YO ? '../api/index.php?accion=guardar_mi_ficha'
                              : API + '?accion=guardar&t=' + encodeURIComponent(token);
@@ -90,15 +107,15 @@ const esc = s => String(s==null?'':s).replace(/[&<>"']/g,
 function aviso(t){ $('caja').innerHTML = '<div class="aviso">' + esc(t) + '</div>'; }
 
 async function abrir(){
-  if(!token && !YO){ $('titulo').textContent = 'Enlace incompleto';
+  if(!token && !YO){ $('encabezado').textContent = 'Enlace incompleto';
     aviso('Falta la clave del enlace. Ábrelo tal como te lo mandaron, completo.'); return; }
   let r;
   try{ r = await (await fetch(URL_ABRIR(), {credentials:'same-origin'})).json(); }
-  catch(e){ $('titulo').textContent = 'Sin conexión';
+  catch(e){ $('encabezado').textContent = 'Sin conexión';
     aviso('No se pudo conectar. Revisa tu internet y vuelve a intentarlo.'); return; }
-  if(!r.ok){ $('titulo').textContent = 'Enlace no disponible';
+  if(!r.ok){ $('encabezado').textContent = 'Enlace no disponible';
     aviso(r.error || 'Este enlace no se puede abrir.'); return; }
-  $('titulo').textContent = r.centro || 'Centro Psicológico';
+  $('encabezado').textContent = r.centro || 'Centro Psicológico';
   $('sub').textContent = 'Mi ficha profesional';
   pintar(r);
 }
@@ -151,18 +168,21 @@ function pintar(r){
     <div class="tarjeta">
       <h2>Los días y horas en que puedes atender</h2>
       <p class="pista">Marca los días y pon tu horario disponible. Se repite cada
-        semana. El centro solo te agenda dentro de estas horas.</p>
-      <table>
-        <tr><th>Día</th><th>Atiendo</th><th class="h-hora">Desde</th><th class="h-hora">Hasta</th></tr>
+        semana. El centro solo te agenda dentro de estas horas.<br>
+        <b>¿Sales y vuelves el mismo día?</b> Toca «+ otro turno»: por ejemplo, de 08:00 a 13:00
+        y de 16:00 a 21:00. Las horas del medio quedan como no disponibles.</p>
+      <table class="semana">
+        <tr><th>Día</th><th>Atiendo</th><th>Horas en que sí puedo</th></tr>
         ${DIAS.map(d=>{ const x = h[d] || {}; const on = !!x.asiste; return `
           <tr id="fila_${d}" class="${on?'':'off'}">
             <td class="dia">${ROTULO[d]||d}</td>
             <td><input type="checkbox" id="ck_${d}" ${on?'checked':''} aria-label="Atiendo ${ROTULO[d]||d}"
                        onchange="marcarDia('${d}')"></td>
-            <td><input type="time" id="de_${d}" value="${esc(x.desde||'09:00')}" aria-label="Desde"></td>
-            <td><input type="time" id="a_${d}" value="${esc(x.hasta||'18:00')}" aria-label="Hasta"></td>
+            <td><div class="turnos" id="tu_${d}"></div></td>
           </tr>`; }).join('')}
       </table>
+      <p id="totalSemana" style="margin:10px 0 0" aria-live="polite"></p>
+      <p style="margin:10px 0 0"><button type="button" class="chico" onclick="copiarPrimerDia()">Copiar el primer día marcado a los demás marcados</button></p>
     </div>
 
     <div class="tarjeta">
@@ -192,11 +212,64 @@ function pintar(r){
     <button id="enviar" onclick="enviar()">Guardar mis datos</button>
     <p class="pie">${vence && !YO ? 'Este enlace se puede usar hasta el ' + vence.toLocaleDateString('es-PE') + '.' : ''}
       <br>Tus datos los ve solamente el centro.</p>`;
+  DIAS.forEach(d => {
+    const x = h[d] || {};
+    TURNOS[d] = (x.turnos && x.turnos.length ? x.turnos : [{desde: x.desde || '09:00', hasta: x.hasta || '18:00'}]).map(t => ({...t}));
+    pintarTurnos(d);
+  });
+  if(DE){
+    $('caja').querySelectorAll('input,textarea,select,button').forEach(x => { x.disabled = true; });
+    $('enviar').textContent = 'Vista previa: no se guarda nada';
+  }
 }
 
-function marcarDia(d){ $('fila_' + d).className = $('ck_' + d).checked ? '' : 'off'; }
+/* Los turnos de cada día. Con uno solo, quien sale a otro trabajo y vuelve
+   tenía que elegir entre mentir (todo el día) o perder medio día. */
+const TURNOS = {}, MAX_TURNOS = 3;
+function pintarTurnos(d){
+  const t = TURNOS[d], on = $('ck_' + d).checked;
+  const c = cuenta(on ? t : []);
+  $('tu_' + d).innerHTML = t.map((x, i) => `<div class="turno">
+      <input type="time" value="${esc(x.desde)}" aria-label="${ROTULO[d]||d}, turno ${i+1}, desde" onchange="TURNOS['${d}'][${i}].desde=this.value; pintarTurnos('${d}')">
+      <span>a</span>
+      <input type="time" value="${esc(x.hasta)}" aria-label="${ROTULO[d]||d}, turno ${i+1}, hasta" onchange="TURNOS['${d}'][${i}].hasta=this.value; pintarTurnos('${d}')">
+      ${i ? `<button type="button" class="chico" title="Quitar este turno" aria-label="Quitar este turno" onclick="TURNOS['${d}'].splice(${i},1); pintarTurnos('${d}')">✕</button>` : ''}</div>`).join('')
+    + (c.esta ? `<p class="fuera">Atiendes ${enHoras(c.esta)}${c.huecos.length ? ` · No disponible: ${c.huecos.map(x => `${esc(x.de)} a ${esc(x.a)} (${enHoras(x.min)})`).join(' y ')}` : ''}</p>` : '')
+    + (on && t.length < MAX_TURNOS ? `<button type="button" class="chico" onclick="otroTurno('${d}')">+ otro turno</button>` : '');
+  pintarSemana();
+}
+const aMin = h => { const [a, b] = h.split(':').map(Number); return a * 60 + b; };
+const enHoras = n => [n >= 60 || !n ? Math.floor(n / 60) + ' h' : '', n % 60 ? n % 60 + ' min' : ''].filter(Boolean).join(' ');
+function cuenta(turnos){
+  const t = turnos.filter(x => x.desde && x.hasta && x.hasta > x.desde).sort((a, b) => a.desde.localeCompare(b.desde));
+  let esta = 0, fin = ''; const huecos = [];
+  t.forEach(x => {
+    if(fin && x.desde > fin) huecos.push({de: fin, a: x.desde, min: aMin(x.desde) - aMin(fin)});
+    const ini = fin > x.desde ? fin : x.desde;
+    if(x.hasta > ini) esta += aMin(x.hasta) - aMin(ini);
+    if(x.hasta > fin) fin = x.hasta;
+  });
+  return {esta, huecos};
+}
+function pintarSemana(){
+  const caja = $('totalSemana'); if(!caja) return;
+  const c = DIAS.filter(d => TURNOS[d] && $('ck_' + d).checked).map(d => cuenta(TURNOS[d]));
+  caja.textContent = c.length ? `En la semana: ${enHoras(c.reduce((s, x) => s + x.esta, 0))} en ${c.length} día${c.length === 1 ? '' : 's'}.` : 'No hay ningún día marcado.';
+}
+function masHoras(h, n){ const [a, b] = String(h || '09:00').split(':').map(Number); return String(Math.min(23, a + n)).padStart(2, '0') + ':' + String(b || 0).padStart(2, '0'); }
+function otroTurno(d){
+  const t = TURNOS[d], fin = t[t.length - 1].hasta || '13:00';
+  t.push({desde: masHoras(fin, 2), hasta: masHoras(fin, 5)}); pintarTurnos(d);
+}
+function copiarPrimerDia(){
+  const marcados = DIAS.filter(d => $('ck_' + d).checked);
+  if(marcados.length < 2) return falla('Marca primero los días en que atiendes.');
+  marcados.slice(1).forEach(d => { TURNOS[d] = TURNOS[marcados[0]].map(x => ({...x})); pintarTurnos(d); });
+}
+function marcarDia(d){ $('fila_' + d).className = $('ck_' + d).checked ? '' : 'off'; pintarTurnos(d); }
 
 async function enviar(){
+  if(DE) return;
   $('error').innerHTML = '';
   const email = $('email').value.trim();
   if(email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return falla('Ese correo no parece bien escrito.', 'email');
@@ -204,10 +277,15 @@ async function enviar(){
   const horario = {}; let algun = false, mala = '';
   DIAS.forEach(d=>{
     const asiste = $('ck_' + d).checked;
-    if(asiste){ algun = true; if($('a_' + d).value <= $('de_' + d).value) mala = ROTULO[d] || d; }
-    horario[d] = {asiste, desde: $('de_' + d).value, hasta: $('a_' + d).value};
+    const turnos = TURNOS[d].map(x => ({...x})).sort((x, y) => x.desde.localeCompare(y.desde));
+    if(asiste){
+      algun = true;
+      if(turnos.some(x => !x.desde || !x.hasta || x.hasta <= x.desde)) mala = mala || 'El ' + (ROTULO[d] || d) + ' la hora de salida tiene que ser después de la de entrada.';
+      else if(turnos.some((x, i) => i && x.desde < turnos[i-1].hasta)) mala = mala || 'El ' + (ROTULO[d] || d) + ' tiene dos turnos que se pisan. Revisa las horas.';
+    }
+    horario[d] = {asiste, turnos};
   });
-  if(mala) return falla('El ' + mala + ' la hora de salida tiene que ser después de la de entrada.');
+  if(mala) return falla(mala);
   if(!algun) return falla('Marca por lo menos un día en que puedas atender.');
 
   const datos = {horario};
