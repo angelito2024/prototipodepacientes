@@ -700,6 +700,18 @@ try {
             Http::ok(['uid' => $r['uid']]);
             break;
 
+        case 'restos_de_baja':
+            // Citas y pagos de pacientes ya eliminados: verlos (GET) o, si
+            // eran registros de prueba, darlos de baja también (POST).
+            Auth::exigir();
+            if (!Bajas::puedeEjecutar() || !Auth::puede('pagos.registrar')) {
+                Http::error('Esto lo resuelve el administrador.', 403);
+            }
+            if (Http::metodo() === 'POST') {
+                Http::ok(\Centro\Repos\RestosDeBaja::borrar((string) (Http::cuerpo()['id'] ?? '')));
+            }
+            Http::ok(['lista' => \Centro\Repos\RestosDeBaja::lista()]);
+
         case 'bajas_pendientes':
             // La bandeja. Trae el teléfono de quien pidió cada baja, no
             // solo su nombre: esto se resuelve llamando al profesional, y
@@ -807,11 +819,26 @@ try {
             if (!Auth::puede('historia.ver')) {
                 Http::error('No tiene permiso para ver historias.', 403);
             }
+            // La primera atención queda registrada en la propia historia
+            // clínica (motivo, antecedentes, plan): si ya está escrita, no
+            // se le pide además una nota. Misma regla que sesionesSinNota().
+            $primera = "EXISTS (SELECT 1 FROM historias_clinicas hc
+                                  JOIN hc_episodios ep ON ep.historia_id = hc.id
+                                 WHERE hc.paciente_id = c.paciente_id
+                                   AND TRIM(CONCAT(COALESCE(ep.motivo_consulta, ''),
+                                                   COALESCE(ep.anamnesis, ''))) <> '')
+                        AND NOT EXISTS (SELECT 1 FROM citas antes
+                                         WHERE antes.paciente_id = c.paciente_id
+                                           AND antes.estado = 'Completada'
+                                           AND antes.eliminado_en IS NULL
+                                           AND (antes.inicio < c.inicio
+                                                OR (antes.inicio = c.inicio AND antes.id < c.id)))";
             $filas = Database::todos(
                 'SELECT per.uid AS paciente, per.nombre_completo AS nombre,
                         COUNT(*) AS atenciones,
-                        SUM(ev.id IS NULL) AS sin_nota,
-                        MIN(CASE WHEN ev.id IS NULL THEN DATE(c.inicio) END) AS mas_antigua
+                        SUM(ev.id IS NULL AND NOT (' . $primera . ')) AS sin_nota,
+                        MIN(CASE WHEN ev.id IS NULL AND NOT (' . $primera . ')
+                                 THEN DATE(c.inicio) END) AS mas_antigua
                    FROM citas c
                    JOIN personas per ON per.id = c.paciente_id
                    JOIN pacientes fic ON fic.persona_id = c.paciente_id
@@ -1097,6 +1124,10 @@ function manejarColeccion(): never
             ['version' => $actual, 'value' => $repo->leer()]
         );
     }
+
+    // Lo que la persona confirmó que elimina (ver Repositorio::noVaciarTodo).
+    \Centro\Repositorio::$bajasConfirmadas = array_values(array_unique(array_filter(
+        (array) ($cuerpo['bajas'] ?? []), static fn($x) => is_string($x) && $x !== '')));
 
     Database::transaccion(static function () use ($repo, $cuerpo): void {
         $repo->guardar($cuerpo['value']);

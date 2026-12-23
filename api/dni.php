@@ -33,7 +33,9 @@ try {
     $token = Database::valor("SELECT valor FROM integraciones WHERE clave = 'apiperu_token'");
     if ($token === null || $token === '') {
         Http::error(
-            'Falta configurar el token de apiperu.dev en "Datos del centro". Es gratis: regístrate en apiperu.dev.',
+            Auth::puede('config.editar')
+                ? 'Falta la clave de apiperu.dev: pégala en Datos del centro → Token de apiperu.dev.'
+                : 'La búsqueda por DNI todavía no está activada aquí: avísale a administración.',
             409
         );
     }
@@ -52,10 +54,23 @@ try {
     ]);
     $respuesta = curl_exec($ch);
     $error     = curl_error($ch);
+    $codigo    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
     if ($respuesta === false) {
         Http::error('No se pudo consultar apiperu.dev: ' . $error, 502);
+    }
+
+    // Que la clave no sirva o se acabaran las consultas no es lo mismo que
+    // «ese DNI no existe»: decirlo igual manda a revisar el DNI equivocado.
+    if (in_array($codigo, [401, 403], true)) {
+        Http::error('apiperu.dev no aceptó la clave del centro: administración debe revisarla en Datos del centro.', 409);
+    }
+    if (in_array($codigo, [402, 429], true)) {
+        Http::error('Se acabaron las consultas de DNI de este plan de apiperu.dev.', 409);
+    }
+    if ($codigo >= 500) {
+        Http::error('apiperu.dev no está respondiendo. Prueba en unos minutos.', 502);
     }
 
     $datos = json_decode((string) $respuesta, true);

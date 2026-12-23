@@ -159,7 +159,10 @@ final class Personas
         // Mismo freno que en citas: una lista vacía es casi siempre una
         // lectura fallida, y dar de baja a todos los pacientes por eso
         // sería convertir un error de pantalla en pérdida de datos.
-        R::noVaciarTodo($subtipo, $uidsVigentes, count($todas));
+        // Se cuentan las VIVAS: con las ya eliminadas adentro decía «hay 4»
+        // a quien solo tenía una, y con la lista vacía no dejaba guardar nunca.
+        R::noVaciarTodo($subtipo, $uidsVigentes, (int) Database::valor(
+            "SELECT COUNT(*) FROM personas p JOIN {$subtipo} s ON s.persona_id = p.id WHERE p.eliminado_en IS NULL"));
         $sobran = array_diff_key($todas, array_flip($uidsVigentes));
         foreach ($sobran as $id) {
             // Nunca DELETE: la historia clínica, los pagos y las citas de esa

@@ -173,6 +173,11 @@ final class Pagos extends Repositorio
             }
         }
 
+        // El mismo freno que las demás: sin él, una lectura fallida anulaba
+        // todos los pagos de una vez.
+        self::noVaciarTodo('pagos', $uids, (int) Database::valor(
+            "SELECT COUNT(*) FROM pagos WHERE anulado_en IS NULL AND categoria IN ('Paciente','Colegio')"));
+
         // Un pago eliminado en el panel se ANULA: queda el rastro contable de
         // que existió y de cuándo se dio de baja.
         $sql = 'UPDATE pagos SET anulado_en = NOW(), anulado_por = ?

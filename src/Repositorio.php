@@ -42,13 +42,21 @@ abstract class Repositorio
      * posible borrando fila por fila desde la pantalla, que es una
      * decisión y no un accidente.
      *
+     * Con una excepción: borrar el ÚLTIMO desde la pantalla también deja la
+     * lista vacía, y ahí el freno impedía una decisión de verdad. El panel
+     * manda entonces qué fila confirmó la persona ($bajasConfirmadas) y se
+     * acepta solo si en la base no queda ninguna más que esas.
+     *
      * @param string $que      cómo nombrarlo al usuario ('citas', 'pacientes')
      * @param array  $quedan   lo que la pasada actual va a conservar
      * @param int    $vivas    cuántas hay vivas en la base ahora mismo
      */
+    /** @var list<string> uids que la persona acaba de confirmar que elimina. */
+    public static array $bajasConfirmadas = [];
+
     public static function noVaciarTodo(string $que, array $quedan, int $vivas): void
     {
-        if ($quedan !== [] || $vivas === 0) {
+        if ($quedan !== [] || $vivas <= count(self::$bajasConfirmadas)) {
             return;
         }
         throw new \Centro\VaciadoSospechoso(sprintf(
