@@ -27,33 +27,48 @@ final class Deudas
      */
     public static function publicar(array $lista, ?array $citasPagadas = null): int
     {
-        if (!Auth::veTodoElCentro()) {
+        /* La psicóloga que cobra a sus pacientes también publica, pero solo lo
+           de ELLOS: tiene todos sus pagos, así que su cuenta es tan buena como
+           la de administración para esos pacientes. Sin esto, al cobrarle el
+           saldo el servidor seguiría con la deuda vieja y le pediría código
+           para atender a alguien que ya pagó. Lo de los demás no se toca. */
+        $todo = Auth::veTodoElCentro();
+        if (!$todo && !Auth::puede('pagos.propios')) {
             throw new RuntimeException('Solo quien ve todo el centro puede publicar las deudas.');
+        }
+        $mios = null;
+        if (!$todo) {
+            $mios = array_flip(array_map('intval', array_column(Database::todos(
+                'SELECT persona_id FROM pacientes WHERE profesional_id = ?', [Auth::personaId() ?? -1]), 'persona_id')));
         }
         $mapa = \Centro\Repositorio::mapaPersonas('pacientes');
         $n = 0;
-        Database::transaccion(static function () use ($lista, $mapa, &$n, $citasPagadas): void {
+        Database::transaccion(static function () use ($lista, $mapa, &$n, $citasPagadas, $mios): void {
+            $soloMios = $mios === null ? '' : ' AND paciente_id IN (SELECT persona_id FROM pacientes WHERE profesional_id = ' . (int) (Auth::personaId() ?? -1) . ')';
             // Qué citas están pagadas (db/47): solo sí o no, para que la
             // profesional las vea en verde o en rojo. Null = un panel viejo
             // que no lo manda; entonces no se toca lo publicado.
             if ($citasPagadas !== null) {
-                Database::query('DELETE FROM cita_pagada');
+                Database::query($mios === null ? 'DELETE FROM cita_pagada'
+                    : 'DELETE FROM cita_pagada WHERE cita_id IN (SELECT id FROM citas WHERE 1=1' . $soloMios . ')');
                 $uids = array_values(array_unique(array_filter(array_map('strval', $citasPagadas))));
                 foreach (array_chunk($uids, 200) as $tanda) {
                     $marcas = implode(',', array_fill(0, count($tanda), '?'));
                     Database::query(
                         "INSERT IGNORE INTO cita_pagada (cita_id)
-                         SELECT id FROM citas WHERE uid IN ($marcas) AND eliminado_en IS NULL",
+                         SELECT id FROM citas WHERE uid IN ($marcas) AND eliminado_en IS NULL$soloMios",
                         $tanda
                     );
                 }
             }
-            Database::query('DELETE FROM paciente_deuda');
+            Database::query($mios === null ? 'DELETE FROM paciente_deuda'
+                : 'DELETE FROM paciente_deuda WHERE persona_id IN (SELECT persona_id FROM pacientes WHERE profesional_id = ?)',
+                $mios === null ? [] : [Auth::personaId() ?? -1]);
             foreach ($lista as $f) {
                 $pid = $mapa[(string) ($f['id'] ?? '')] ?? null;
                 $deuda = round((float) ($f['deuda'] ?? 0), 2);
                 $saldo = round((float) ($f['saldo'] ?? 0), 2);
-                if ($pid === null || ($deuda <= 0 && $saldo <= 0)) {
+                if ($pid === null || ($deuda <= 0 && $saldo <= 0) || ($mios !== null && !isset($mios[$pid]))) {
                     continue;
                 }
                 Database::query(

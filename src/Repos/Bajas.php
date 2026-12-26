@@ -107,7 +107,9 @@ final class Bajas
             $suya = match ($coleccion) {
                 'appointments' => Auth::puede('citas.editar') && Database::valor(
                     'SELECT 1 FROM citas WHERE uid = ? AND profesional_id = ?', [$filaUid, Auth::personaId() ?? -1]) !== null,
-                'payments'     => Auth::puede('pagos.registrar'),
+                'payments'     => Auth::puede('pagos.registrar|pagos.propios') && Database::valor(
+                    'SELECT 1 FROM pagos pg JOIN pacientes pa ON pa.persona_id = pg.paciente_id
+                      WHERE pg.uid = ? AND pa.profesional_id = ?', [$filaUid, Auth::personaId() ?? -1]) !== null,
                 'talleres'     => Auth::puede('talleres.editar'),
                 default        => Auth::puede('config.editar'),
             };

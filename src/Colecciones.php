@@ -91,7 +91,9 @@ final class Colecciones
         // sesión no tiene por qué poder tocarlo.
         'talleres'           => ['citas.ver',       'talleres.editar'],
         'attendanceLog'      => ['citas.ver',       'asistencia.registrar'],
-        'payments'           => ['pagos.ver',       'pagos.registrar'],
+        // «a|b» = cualquiera de los dos. pagos.propios es la psicóloga que
+        // cobra a sus pacientes: el repositorio le recorta lo demás.
+        'payments'           => ['pagos.ver|pagos.propios', 'pagos.registrar|pagos.propios'],
         'expenses'           => ['gastos.ver',      'config.editar'],
         'professionals'      => ['pacientes.ver',   'profesionales.editar'],
         'practicantes'       => ['pacientes.ver',   'practicantes.editar'],

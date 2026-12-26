@@ -728,6 +728,12 @@
   .quickfab-main .plus{font-size:17px;line-height:1;}
 
   /* ===== Responsive ===== */
+  /* Pantallas táctiles (celular, tablet): el iPhone acerca la pantalla al tocar
+     un campo con letra menor a 16px, y un botón chico no se acierta con el dedo. */
+  @media (pointer:coarse){
+    input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px;min-height:42px;}
+    .btn,.backupbtn{min-height:38px;}
+  }
   @media (max-width:1024px){
     .shell{grid-template-columns:minmax(0,1fr);padding:16px 16px 48px;}
     .navToggle{display:flex;align-items:center;justify-content:center;}
@@ -743,14 +749,27 @@
     }
     .sidenav.open{transform:none;}
     main.panel{padding:18px 16px 22px;}
+    /* En tablet y celular la barra de arriba no cabe con fecha, versión y textos:
+       empujaba la página entera hacia el costado. Se queda lo que se toca. */
+    .today,#versionLabel,.brand .sub{display:none;}
+    .brand{flex:1 1 auto;}
+    .topbar-right{min-width:0;gap:8px;}
+    #refreshBtnText,#backupBtnText{display:none;}
   }
   @media (max-width:640px){
     .topbar-inner{padding:8px 14px;gap:10px;}
     .brand h1{font-size:17px;}
     .brand .sub,.today{display:none;}
-    .savestatus{max-width:46vw;font-size:11px;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+    .topbar-right .backupbtn{padding:6px 9px;}
+    .brand h1{max-width:34vw;}
+    .savestatus{max-width:24vw;font-size:11px;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
     .sectiontitle h2{font-size:19px;}
     .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));}
+    .kpi .num{font-size:21px;overflow-wrap:anywhere;}
+    /* El nombre no se aprieta hasta leerse letra por letra: la tabla se desliza. */
+    .tablewrap th:first-child,.tablewrap td:first-child{min-width:150px;}
+    /* En celular la columna de acciones anclada tapaba el nombre: aquí se desliza con el resto. */
+    .tablewrap.is-scrollable th:last-child,.tablewrap.is-scrollable td:last-child{position:static;box-shadow:none;min-width:0;max-width:none;}
     .formgrid{grid-template-columns:1fr;}
     .modalOverlay{padding:0;align-items:flex-end;}
     .receiptCard{max-width:100%;max-height:92vh;border-radius:var(--r-lg) var(--r-lg) 0 0;}
@@ -1804,7 +1823,7 @@ let PRECARGA = null;
 function precargarColecciones(claves){
   if(STORAGE_MODE !== 'api') return;
   PRECARGA = new Map();
-  claves.forEach(k=>{ const p = apiGet(k); p.catch(()=>{}); PRECARGA.set(k, p); });
+  claves.filter(k => !seccionVedada(k)).forEach(k=>{ const p = apiGet(k); p.catch(()=>{}); PRECARGA.set(k, p); });
 }
 function leerDeApi(key){
   if(PRECARGA && PRECARGA.has(key)){ const p = PRECARGA.get(key); PRECARGA.delete(key); return p; }
@@ -1812,6 +1831,7 @@ function leerDeApi(key){
 }
 async function getColl(key, fallback){
   if(STORAGE_MODE==='api'){
+    if(seccionVedada(key)) return fallback;
     try{
       const v = await leerDeApi(key);
       FALLOS_DE_CARGA.delete(key);
@@ -3291,7 +3311,7 @@ const PERMISO_DE_PESTANA = {
   asistencia:    'asistencia.registrar',
   accesos:       'usuarios.editar',
   tarifas:       'pagos.ver',
-  pagos:         'pagos.ver',
+  pagos:         'pagos.ver|pagos.propios',
   sillas:        'pagos.ver',              // alquiler de sillas: plata del centro
   finanzas:      'finanzas.reportes',
   metaMes:       'finanzas.reportes',     // lleva gastos de casa de Luis: solo administración
@@ -3315,8 +3335,18 @@ const PERMISO_DE_PESTANA = {
 function puedo(permiso){
   if(!permiso) return true;
   if(!usuarioDelPanel || !Array.isArray(usuarioDelPanel.permisos)) return true;
-  return usuarioDelPanel.permisos.includes(permiso);
+  // «a|b» = cualquiera de los dos (la pestaña Pagos la abre quien ve todos
+  // los pagos o quien cobra solo a sus pacientes).
+  return String(permiso).split('|').some(x => usuarioDelPanel.permisos.includes(x));
 }
+/* Ve los cobros de los pacientes que le llegan: todos (pagos.ver) o solo los
+   suyos (pagos.propios, la psicóloga que cobra a sus pacientes). El servidor
+   ya le manda solo los pagos de sus pacientes, así que con eso alcanza para
+   calcular saldos y sesiones pagadas. */
+function veoCobros(){ return puedo('pagos.ver') || puedo('pagos.propios'); }
+function puedoCobrar(){ return puedo('pagos.registrar') || puedo('pagos.propios'); }
+/* Cobra solo a los suyos: no ve la plata del resto del centro. */
+function cobraSoloLoSuyo(){ return !puedo('pagos.ver') && puedo('pagos.propios'); }
 
 function esAdministrador(){
   return !usuarioDelPanel
@@ -4308,6 +4338,12 @@ function viewMiFicha(){
 function recordarUsuario(u){
   usuarioDelPanel = u || null;
 }
+/* Lo que este perfil no puede leer: no se pide al servidor (lo dice el
+   propio servidor al entrar, en `noPuedeLeer`). Pedirlo solo producía un
+   rechazo anotado en la auditoría y una espera de más. */
+function seccionVedada(key){
+  return !!(usuarioDelPanel && Array.isArray(usuarioDelPanel.noPuedeLeer) && usuarioDelPanel.noPuedeLeer.includes(key));
+}
 
 /* El nombre y el perfil de quien está usando el panel, para la barra. */
 function etiquetaDelUsuario(){
@@ -4373,7 +4409,7 @@ function pendingAlertCount(){
   try{
     const citas = citasPorRecordar().filter(a => !a.reminderSent).length;
     // Solo se cuenta lo que esa persona encuentra al abrir Alertas.
-    const pagos = puedo('pagos.ver') ? pacientesConDeuda().length : 0;
+    const pagos = veoCobros() ? pacientesConDeuda().length : 0;
     const informes = DB.patients.filter(p=>p.reportStatus==='Pendiente').length;
     // Las pruebas que se le van a vencer al paciente: si no se le recuerda
     // a tiempo, vuelve a consulta sin haberla hecho.
@@ -4991,9 +5027,11 @@ function planPendienteDe(pacienteId){
 }
 function textoDelPlan(pl){
   const ses = pl.sesiones ? sesionesDeTexto(pl.sesiones) : '';
-  const que = pl.tipo === 'Paquete'
-    ? `Paquete de ${ses || 'sesiones'}`
-    : `Sesiones sueltas${ses ? ` (unas ${ses})` : ''}`;
+  const que = pl.tipo === 'Compartido'
+    ? `Usa el paquete de ${pl.titularNombre || 'otro paciente'}`
+    : pl.tipo === 'Paquete'
+    ? `Paquete de ${ses || 'sesiones'}${Number(pl.precio) > 0 ? ' por ' + fmtMoney(pl.precio) : ''}`
+    : `Sesiones sueltas${ses ? ` (unas ${ses})` : ''}${Number(pl.precio) > 0 ? ' a ' + fmtMoney(pl.precio) + ' c/u' : ''}`;
   return `${que} · ${pl.concepto}${pl.frecuencia ? ' · ' + pl.frecuencia : ''}`;
 }
 function irAPlanes(filtro){
@@ -5006,22 +5044,34 @@ function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
   const p = DB.patients.find(x => x.id === pacienteId);
   if(!p) return;
   const ya = planPendienteDe(pacienteId);
-  const v = ya || {tipo:'Paquete', sesiones:'', concepto:'', frecuencia:'Semanal', nota:''};
+  const v = ya || {tipo:'Paquete', sesiones:'', precio:'', titularId:'', concepto:'', frecuencia:'Semanal', nota:''};
+  // De quién puede usar el paquete: otro paciente suyo con paquete en curso.
+  const titulares = DB.patients.filter(x => x.id !== p.id && x.active !== false && !esAcompanante(x)
+    && x.billingType !== 'Individual' && Number(x.packageTotal||0) > 0);
+  const tarifas = tarifasDeAmbito('paciente');
   document.getElementById('accesoModal').classList.add('open');
   document.getElementById('accesoContent').innerHTML = `
     <h2 style="margin-top:0">${ya ? `Corregir el plan ${esc(ya.codigo)}` : 'Sugerir un plan'} para ${esc(p.name)}</h2>
     ${despuesDeConsulta ? `<p class="hint" style="margin-top:0">Terminó la consulta. Si ya sabes qué
-      necesita, déjalo aquí: administración le pone el precio, conversa la forma de pago y lo activa.</p>` : ''}
+      necesita, arma aquí su paquete con el precio: administración lo revisa y lo aprueba.</p>` : ''}
     ${ya ? `<p class="hint">Ya hay un plan esperando activación: lo que escribas aquí lo
       <b>corrige</b>, con el mismo código.</p>` : ''}
     <div class="formgrid" style="margin-top:10px">
       <div class="field"><label>¿Qué tipo de plan?</label>
-        <select id="sp_tipo" onchange="document.getElementById('sp_sesLbl').textContent = this.value==='Paquete' ? 'Sesiones del paquete' : 'Sesiones estimadas (opcional)'">
+        <select id="sp_tipo" onchange="pintarTipoDePlan()">
           <option value="Paquete" ${v.tipo==='Paquete'?'selected':''}>Paquete de sesiones</option>
           <option value="Sesiones" ${v.tipo==='Sesiones'?'selected':''}>Sesiones sueltas (paga cada una)</option>
+          ${titulares.length || v.tipo==='Compartido' ? `<option value="Compartido" ${v.tipo==='Compartido'?'selected':''}>Usa el paquete de otro paciente (familia)</option>` : ''}
         </select></div>
-      <div class="field"><label id="sp_sesLbl">${v.tipo==='Paquete' ? 'Sesiones del paquete' : 'Sesiones estimadas (opcional)'}</label>
-        <input type="number" id="sp_sesiones" min="1" max="200" step="1" value="${esc(v.sesiones ?? '')}" placeholder="Ej: 8"></div>
+      <div class="field spCompartido" style="grid-column:1/-1"><label>¿De qué paquete descuenta?</label>
+        <select id="sp_titular"><option value="">— elegir —</option>${titulares.map(x=>`<option value="${x.id}" ${x.id===v.titularId?'selected':''}>${esc(x.name)} · ${esc(x.packageConcepto||'paquete')} de ${x.packageTotal} sesiones</option>`).join('')}</select>
+        <span class="hint">Sus sesiones descuentan de esa misma bolsa, pero cada sesión queda en <b>su propia</b> historia clínica. La deuda sigue siendo una sola, del titular.</span></div>
+      <div class="field spPropio"><label id="sp_sesLbl">${v.tipo==='Sesiones' ? 'Sesiones estimadas (opcional)' : 'Sesiones del paquete'}</label>
+        <input type="number" id="sp_sesiones" min="1" max="200" step="1" value="${esc(v.sesiones ?? '')}" placeholder="Ej: 9"></div>
+      <div class="field spPropio"><label id="sp_precioLbl">${v.tipo==='Sesiones' ? 'Precio por sesión (S/)' : 'Precio del paquete completo (S/)'}</label>
+        <input type="number" id="sp_precio" min="0" step="0.01" value="${esc(v.precio ?? '')}" placeholder="Ej: 450">
+        ${tarifas.length ? `<select style="margin-top:4px" onchange="if(this.value) document.getElementById('sp_precio').value = this.value">
+          <option value="">Tomar de una tarifa…</option>${tarifas.map(s=>`<option value="${Number(s.price)||''}">${esc(s.name)} · ${esc(String(s.price))}</option>`).join('')}</select>` : ''}</div>
       <div class="field" style="grid-column:1/-1"><label>¿De qué es?</label>
         <input id="sp_concepto" list="sp_conceptos" autocomplete="off" value="${esc(v.concepto||'')}"
                placeholder="Ej: Terapia individual">
@@ -5032,7 +5082,7 @@ function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
       <div class="field" style="grid-column:1/-1"><label>Nota para administración (opcional)</label>
         <textarea id="sp_nota" rows="3" placeholder="Lo que administración necesita para explicárselo a la familia. No la historia clínica: eso va en la nota de sesión.">${esc(v.nota||'')}</textarea></div>
     </div>
-    <p class="hint">El <b>precio y la forma de pago</b> los pone administración al activarlo.</p>
+    <p class="hint">El paquete <b>no corre hasta que administración lo apruebe</b>. Mientras tanto el paciente sigue como está.</p>
     <div id="sp_aviso"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       <button class="btn" onclick="enviarPlanSugerido('${pacienteId}','${esc(citaUid||'')}')">
@@ -5040,6 +5090,17 @@ function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
       <button class="btn secondary" onclick="document.getElementById('accesoModal').classList.remove('open')">
         ${despuesDeConsulta ? 'Ahora no' : 'Cancelar'}</button>
     </div>`;
+  pintarTipoDePlan();
+}
+/* Paquete y sesiones piden cuántas y a cuánto; «usa el paquete de otro» solo
+   pide de quién, porque las sesiones y el precio son del titular. */
+function pintarTipoDePlan(){
+  const tipo = (document.getElementById('sp_tipo')||{}).value || 'Paquete';
+  document.querySelectorAll('#accesoContent .spPropio').forEach(e => e.style.display = tipo === 'Compartido' ? 'none' : '');
+  document.querySelectorAll('#accesoContent .spCompartido').forEach(e => e.style.display = tipo === 'Compartido' ? '' : 'none');
+  const s = document.getElementById('sp_sesLbl'), pr = document.getElementById('sp_precioLbl');
+  if(s) s.textContent = tipo === 'Sesiones' ? 'Sesiones estimadas (opcional)' : 'Sesiones del paquete';
+  if(pr) pr.textContent = tipo === 'Sesiones' ? 'Precio por sesión (S/)' : 'Precio del paquete completo (S/)';
 }
 
 async function enviarPlanSugerido(pacienteId, citaUid){
@@ -5050,12 +5111,17 @@ async function enviarPlanSugerido(pacienteId, citaUid){
     pacienteId, citaUid,
     tipo: val('sp_tipo'),
     sesiones: parseInt(val('sp_sesiones'), 10) || 0,
+    precio: Number(val('sp_precio')) || 0,
+    titularId: val('sp_titular'),
     concepto: val('sp_concepto').trim(),
     frecuencia: val('sp_frecuencia'),
     nota: val('sp_nota').trim(),
   };
+  if(cuerpo.tipo === 'Compartido' && !cuerpo.concepto) cuerpo.concepto = 'Paquete compartido';
   if(!cuerpo.concepto) return decir('Escribe de qué es el plan.');
-  if(cuerpo.tipo === 'Paquete' && cuerpo.sesiones < 1) return decir('Pon cuántas sesiones tendría el paquete.');
+  if(cuerpo.tipo === 'Paquete' && cuerpo.sesiones < 1) return decir('Pon cuántas sesiones tiene el paquete.');
+  if(cuerpo.tipo !== 'Compartido' && !(cuerpo.precio > 0)) return decir(cuerpo.tipo === 'Paquete' ? 'Pon el precio del paquete completo.' : 'Pon el precio por sesión.');
+  if(cuerpo.tipo === 'Compartido' && !cuerpo.titularId) return decir('Elige de qué paquete va a descontar.');
   try{
     const r = await fetch(`${API_URL}?accion=sugerir_plan`, {
       method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
@@ -5069,7 +5135,7 @@ async function enviarPlanSugerido(pacienteId, citaUid){
       <p>Quedó con el código</p>
       <p style="font-size:1.8em;font-weight:700;letter-spacing:.04em;margin:4px 0 10px">${esc(j.codigo)}</p>
       <p class="hint">Administración lo encuentra con ese código o con el DNI de ${esc(p.name||'el paciente')}.
-        Mientras no lo active, el paciente sigue como está: no se le cobra nada nuevo.</p>
+        Mientras no lo apruebe, el paciente sigue como está.</p>
       <button class="btn" onclick="document.getElementById('accesoModal').classList.remove('open'); renderPanel()">Listo</button>`;
   }catch(e){ decir('No se pudo conectar con el servidor. No se guardó nada.'); }
 }
@@ -5107,6 +5173,27 @@ function abrirActivarPlan(uid){
     alert('Para activar un plan hace falta ver los pagos del paciente. Pídele al administrador que te lo agregue.');
     return;
   }
+  if(pl.tipo === 'Compartido'){
+    const tit = DB.patients.find(x => x.id === pl.titularId);
+    document.getElementById('accesoModal').classList.add('open');
+    document.getElementById('accesoContent').innerHTML = `
+      <h2 style="margin-top:0">Aprobar ${esc(pl.codigo)} · ${esc(p.name)}</h2>
+      <div class="card" style="padding:10px;margin-bottom:10px">
+        <b>${esc(textoDelPlan(pl))}</b>
+        <div class="hint">Sugerido por ${esc(pl.profesionalNombre || pl.sugeridoPor || '—')} el ${esc(fmtFechaCorta((pl.sugeridoEn||'').slice(0,10)))}</div>
+        ${pl.nota ? `<div style="margin-top:6px;white-space:pre-wrap">${esc(pl.nota)}</div>` : ''}
+      </div>
+      ${tit ? `<p>Desde que lo apruebes, cada sesión de <b>${esc(p.name)}</b> descuenta del paquete de
+        <b>${esc(tit.name)}</b> (${esc(tit.packageConcepto||'paquete')}, ${tit.packageTotal} sesiones). Cada uno conserva
+        su historia clínica; la deuda es una sola, del titular.</p>`
+        : `<p class="hint alert">No encuentro al titular del paquete en la lista. Prueba con Actualizar.</p>`}
+      <div id="ap_aviso"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        ${tit ? `<button class="btn" onclick="confirmarActivarPlan('${pl.uid}')">Aprobar</button>` : ''}
+        <button class="btn secondary" onclick="document.getElementById('accesoModal').classList.remove('open')">Cancelar</button>
+      </div>`;
+    return;
+  }
   const enCurso = p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0 && !esAcompanante(p);
   const paq = enCurso ? paqueteDe(p) : null;
   const esPaquete = pl.tipo === 'Paquete';
@@ -5137,7 +5224,8 @@ function abrirActivarPlan(uid){
       <div class="field"><label>Sesiones</label>
         <input type="number" id="ap_sesiones" min="1" step="1" value="${pl.sesiones||''}"></div>` : ''}
       <div class="field"><label>${esPaquete ? 'Precio del paquete completo (S/)' : 'Precio por sesión (S/)'}</label>
-        <input type="number" id="ap_precio" step="0.01" min="0" placeholder="${esPaquete ? 'Ej: 450' : 'Ej: 60'}"></div>
+        <input type="number" id="ap_precio" step="0.01" min="0" value="${Number(pl.precio) > 0 ? pl.precio : ''}" placeholder="${esPaquete ? 'Ej: 450' : 'Ej: 60'}">
+        ${Number(pl.precio) > 0 ? `<span class="hint">Lo propuso ${esc(pl.profesionalNombre || 'la profesional')}; puedes cambiarlo.</span>` : ''}</div>
       <div class="field" style="grid-column:1/-1"><label>¿De qué es?</label>
         <input id="ap_concepto" value="${esc(pl.concepto||'')}"></div>
       ${esPaquete ? `<div class="field"><label>Desde cuándo cuenta</label>
@@ -5165,6 +5253,20 @@ async function confirmarActivarPlan(uid){
   const val = id => (document.getElementById(id)||{}).value || '';
   const aviso = document.getElementById('ap_aviso');
   const decir = t => { aviso.innerHTML = `<p class="hint alert">${esc(t)}</p>`; };
+  if(pl.tipo === 'Compartido'){
+    const tit = DB.patients.find(x => x.id === pl.titularId);
+    if(!tit) return decir('No encuentro al titular del paquete.');
+    Object.assign(p, {billingType:'Compartido', packageHolderId: tit.id, packageTotal:0, packagePrice:0,
+      pricePerSession:0, packageConcepto:'', packageStartDate: tit.packageStartDate || todayISO()});
+    if(!await setColl('patients', DB.patients)) return decir('No se pudo guardar en la ficha. No se aprobó nada.');
+    const marcado = await resolverPlan(uid, 'Activado', `Descuenta del paquete de ${tit.name}`);
+    document.getElementById('accesoContent').innerHTML = `
+      <h2 style="margin-top:0">Plan ${esc(pl.codigo)} aprobado</h2>
+      <p>${esc(p.name)} ya descuenta del paquete de <b>${esc(tit.name)}</b>.</p>
+      ${marcado ? '' : `<p class="hint alert">La ficha ya quedó, pero no se pudo marcar la sugerencia: vuelve a intentarlo desde «Planes por activar».</p>`}
+      <button class="btn" onclick="document.getElementById('accesoModal').classList.remove('open'); renderPanel()">Listo</button>`;
+    return;
+  }
   const esPaquete = pl.tipo === 'Paquete';
   const precio = Number(val('ap_precio')) || 0;
   const concepto = val('ap_concepto').trim() || pl.concepto;
@@ -8053,7 +8155,7 @@ let citasPagadasDelServidor = new Set();
    consulta sin tarifa cuenta como pagada si tiene un pago amarrado. */
 function citaEstaPagada(a){
   if(!a || a.status === 'Cancelada') return false;
-  if(!puedo('pagos.ver')) return citasPagadasDelServidor.has(a.id);
+  if(!veoCobros()) return citasPagadasDelServidor.has(a.id);
   const c = estadoCobroDeCita(a);
   return c.estado === 'paquete' || c.estado === 'pagada'
       || (c.estado === 'sinTarifa' && pagosDeCita(a.id).length > 0);
@@ -8083,7 +8185,7 @@ let temporizadorDeudas = null;
 
 function deudaParaAtender(p){
   if(!p) return 0;
-  if(puedo('pagos.ver')) return deudaVencida(p);
+  if(veoCobros()) return deudaVencida(p);
   const x = deudasDelServidor[p.id] || (esAcompanante(p) && deudasDelServidor[(titularDelPaquete(p)||{}).id]);
   return x ? Number(x.deuda || 0) : 0;
 }
@@ -8095,7 +8197,9 @@ function actualizarDeudas(){
   clearTimeout(temporizadorDeudas);
   temporizadorDeudas = setTimeout(async () => {
     try{
-      if(puedo('pagos.ver') && puedo('ver.todo')){
+      // Administración publica la de todos; la psicóloga que cobra a sus
+      // pacientes, la de los suyos (el servidor no le deja tocar más).
+      if((puedo('pagos.ver') && puedo('ver.todo')) || cobraSoloLoSuyo()){
         const deudas = (DB.patients||[]).map(p => ({
           id: p.id, deuda: deudaVencida(p),
           saldo: esAcompanante(p) ? 0 : patientBalance(p).saldo,
@@ -9204,7 +9308,7 @@ function barraDeFiltrosDePacientes(){
   const base = filterByActive(DB.patients || [], 'pacientes').filter(p => pacienteCoincide(p, filtroDeLista.pacientes))
     .filter(p => !esCitado(p));
   if(!(DB.patients || []).length) return '';
-  const filtros = FILTROS_DE_PACIENTE.filter(x => !x.soloPagos || puedo('pagos.ver'));
+  const filtros = FILTROS_DE_PACIENTE.filter(x => !x.soloPagos || veoCobros());
   return `<div class="filtrosRapidos"><div class="filtroFila"><b>Mostrar</b>
     <button class="fchip${!filtroPacientesRapido ? ' on' : ''}" onclick="filtroPacientesRapido=''; renderPanel();">
       Todos <span class="n">${base.length}</span></button>
@@ -9267,7 +9371,7 @@ function viewPacientes(){
           : ''}
         ${(p.paquetesHistorial||[]).length? `<span class="sub">Paquetes anteriores: ${p.paquetesHistorial.length}</span>`:''}`}
       </td>
-      <td style="white-space:nowrap">${!puedo('pagos.ver') ? chipPagoDelPaciente(p) : `<span class="chip ${payChip}">${payStatus}</span>${
+      <td style="white-space:nowrap">${!veoCobros() ? chipPagoDelPaciente(p) : `<span class="chip ${payChip}">${payStatus}</span>${
         bal.compartido && bal.titular
           ? `<span class="sub">Lo paga ${esc(bal.titular.name)}</span>`
           : (bal.totalPrice>0?`<span class="sub">Saldo: ${fmtMoney(bal.saldo)}</span>`:'')}`}</td>
@@ -9297,7 +9401,7 @@ function viewPacientes(){
           aria-label="Consentimiento informado">${p.consentimientoFecha ? '✅' : '✍️'}</button>
         ${paqueteCompleto && !esAcompanante(p) && puedo('pagos.ver') ? `<button class="ibtn" onclick="startNewPackage('${p.id}')"
           title="Nuevo paquete: ya usó todas sus sesiones" aria-label="Nuevo paquete">🔄</button>` : ''}
-        ${puedo('pagos.registrar') ? `<button class="ibtn" onclick="irACobrarPaciente('${p.id}')"
+        ${puedoCobrar() ? `<button class="ibtn" onclick="irACobrarPaciente('${p.id}')"
           title="Cobrar" aria-label="Cobrar">💰</button>` : ''}
         ${(()=>{
           if(!puedoUsarPlanes() || esAcompanante(p)) return '';
@@ -10116,6 +10220,21 @@ async function confirmarApoderadoSeAtiende(gid){
   }
   document.getElementById('accesoModal').classList.remove('open');
   renderGuardians();
+  // Quien no maneja los paquetes no puede atarla al paquete directamente (el
+  // servidor no se lo guarda): queda como plan «usa el paquete de…» para que
+  // administración lo apruebe. Sin esto sus sesiones no descontarían de nada.
+  if(!puedo('pagos.ver') && STORAGE_MODE === 'api'){
+    try{
+      const r = await fetch(`${API_URL}?accion=sugerir_plan`, {method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({pacienteId: nueva.id, tipo:'Compartido',
+        titularId: titular.id, concepto:'Paquete compartido', frecuencia:'', nota:`${g.relationship||'Familiar'} de ${titular.name}; se atiende con su mismo paquete.`})});
+      const j = await r.json();
+      await cargarPlanes();
+      showToast(j.ok ? `${nueva.name} quedó registrada. Administración aprueba que descuente del paquete de ${titular.name} (${j.codigo}).`
+                     : `${nueva.name} quedó registrada, pero falta el plan: ${j.error||'sugiérelo desde su fila'}.`);
+    }catch(e){ showToast(`${nueva.name} quedó registrada. Sugiere su plan desde su fila para que descuente del paquete.`); }
+    return;
+  }
   showToast(`${nueva.name} ya descuenta del paquete de ${titular.name}.`);
 }
 function leerFormApoderado(){
@@ -12511,7 +12630,7 @@ function filaDeCita(a, grupo){
     <td>${a.modality}${a.modality==='Presencial'&&a.room? `<br><span class="hint">🏠 ${a.room}</span>`:''}${a.modality==='Virtual'&&a.room? `<br><span class="sub" style="color:var(--alert)">Dice virtual pero tiene ${a.room}. Al profesional se le paga distinto según cuál sea.</span>`:''}${a.modality==='Virtual'? (a.meetingLink? `<br><a href="${a.meetingLink}" target="_blank" rel="noopener" class="hint">🔗 Enlace</a>` : `<br><button class="btn small secondary" onclick="editMeetingLink('${a.id}')">+ Enlace</button>`):''}${a.modality==='Domicilio'? (a.address? `<br><span class="hint">📍 ${a.address}${a.reference?` (${a.reference})`:''}</span>` : `<br><button class="btn small secondary" onclick="editAppt('${a.id}')">+ Dirección</button>`):''}</td>
     <td>${statusChip(a.status)}</td>
     <td style="white-space:nowrap">
-      ${!puedo('pagos.ver') ? chipPagadaONo(a) : `
+      ${!veoCobros() ? chipPagadaONo(a) : `
       <span class="chip ${cobro.chip}">${cobro.etiqueta}</span>
       ${chipDePaqueteDeSesion(a)}
       ${cobro.saldo>0? `<br><button class="btn small" style="margin-top:4px" onclick="cobrarCita('${a.id}')">
@@ -13096,7 +13215,7 @@ function resumenDePacienteEnCitas(citas){
 
   // Con precio pactado se nombra el total, que es lo que se habló con el
   // paciente. El de sesión va detrás, como referencia.
-  const veDinero = puedo('pagos.ver');
+  const veDinero = veoCobros();
   const cabecera = !veDinero
     ? `<b>${esc(p.name)}</b> · ${conPaquete ? `paquete de ${paq.total} sesiones` : 'se atiende sesión por sesión'}`
     : conPaquete
@@ -17046,6 +17165,7 @@ const QUE_HACE_EL_PERMISO = {
   'pagos.ver':            'Ver los pagos y lo que se debe',
   'pagos.registrar':      'Cobrar y registrar pagos',
   'pagos.anular':         'Anular un pago ya registrado',
+  'pagos.propios':        'Ver y registrar los pagos SOLO de sus pacientes',
   'gastos.ver':           'Ver los gastos del centro',
   'finanzas.reportes':    'Ver las finanzas y los gráficos',
   'reportes.ver':         'Ver los reportes de pacientes',
@@ -19475,6 +19595,9 @@ async function guardarComprobanteDePago(id, btn){
   renderPanel();
 }
 function viewPagos(){
+  // La psicóloga que cobra a sus pacientes: ve sus cobros y sus saldos, no
+  // lo que se les paga a sus colegas ni los otros ingresos del centro.
+  const soloLoSuyo = cobraSoloLoSuyo();
   const sinComp = DB.payments.filter(pm => Number(pm.amount) > 0 && !comprobanteListo(pm));
   const base = pagosSoloSinComprobante ? sinComp : DB.payments;
   const sorted=[...base].sort((a,b)=>b.date.localeCompare(a.date));
@@ -19647,7 +19770,7 @@ function viewPagos(){
       </div>`;
     })()}
 
-    <h3 style="margin-top:26px">Pagos a profesionales (Comisión)</h3>
+    ${soloLoSuyo ? '' : `<h3 style="margin-top:26px">Pagos a profesionales (Comisión)</h3>
     <p class="hint">Lo que le corresponde a cada profesional contratado, calculado de sus atenciones desde la última vez que se le pagó.<br>
       <b>El "monto sugerido" y lo que "debe" son cosas distintas:</b> el sugerido es lo que suman sus atenciones sin liquidar;
       lo que debe es el saldo acumulado. Con <b>"+ Sumar sugerido"</b> pasas el sugerido al saldo, con <b>"Editar monto"</b> lo corriges a mano,
@@ -19716,11 +19839,11 @@ function viewPagos(){
         </div>
         <div class="tablewrap"><table><tr><th>Fecha</th><th>Modo</th><th>Monto</th><th>Estado</th><th>Nota</th></tr>${detailRows||'<tr><td colspan="5">Sin solicitudes registradas.</td></tr>'}</table></div>
       </div>`;
-    })() : ''}
+    })() : ''}`}
   `;
 
   return `
-    <div class="sectiontitle"><h2>Pagos</h2>
+    <div class="sectiontitle"><h2>${soloLoSuyo ? 'Pagos de tus pacientes' : 'Pagos'}</h2>
       <div>
         <button class="btn secondary" onclick="exportPaymentsCSV()">Exportar CSV</button>
         <button class="btn" onclick="toggleForm('payForm')">+ Registrar pago</button>
@@ -19729,7 +19852,7 @@ function viewPagos(){
 
     <div class="formpanel" id="payForm">
       <div id="pyf_citaAviso"></div>
-      <div class="field" style="max-width:340px;margin-bottom:12px">
+      <div class="field" style="max-width:340px;margin-bottom:12px${soloLoSuyo ? ';display:none' : ''}">
         <label>Categoría</label>
         <select id="pyf_category" onchange="togglePaymentCategory()">
           <option value="paciente">Paciente (sesión / paquete)</option>
@@ -19820,7 +19943,7 @@ function viewPagos(){
     <h3 style="margin-top:6px">Pagos registrados</h3>
     <p class="hint">Este total es el dinero <b>que cobra el paciente en recepción</b> (incluye lo que luego se reparte con profesionales externos). El ingreso real del centro está en la pestaña Finanzas.</p>
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
-      <div class="kpi" style="max-width:240px;margin:0"><div class="num">${fmtMoney(total)}</div><div class="label">Total histórico registrado</div></div>
+      <div class="kpi" style="max-width:240px;margin:0"><div class="num">${fmtMoney(total)}</div><div class="label">${soloLoSuyo ? 'Cobrado a tus pacientes' : 'Total histórico registrado'}</div></div>
       <div class="kpi ${sinComp.length ? 'warn' : 'ok'}" style="max-width:280px;margin:0;cursor:pointer" onclick="pagosSoloSinComprobante=!pagosSoloSinComprobante;renderPanel()" title="Tocar para ver solo los que faltan">
         <div class="num">${sinComp.length}</div><div class="label">Pagos con comprobante pendiente${pagosSoloSinComprobante ? ' · mostrando solo estos' : ''}</div></div>
     </div>
@@ -22241,7 +22364,7 @@ function viewAlertas(){
       : `<div class="empty">No hay citas próximas por recordar.</div>`}
     </div>
 
-    ${puedo('pagos.ver') ? `<h3 style="margin-top:22px">Pagos pendientes</h3>
+    ${veoCobros() ? `<h3 style="margin-top:22px">Pagos pendientes</h3>
     <div class="tablewrap">
       ${pagosRows? `<table><tr><th>Paciente</th><th>Estado</th><th>Monto aprox.</th><th>Enviar</th></tr>${pagosRows}</table>`
       : `<div class="empty">No hay pagos pendientes. 🎉</div>`}
@@ -35231,7 +35354,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-26f · comprobante de cada pago';
+const PANEL_VERSION = 'v2026-12-26h · la psicóloga arma el paquete y cobra a sus pacientes';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

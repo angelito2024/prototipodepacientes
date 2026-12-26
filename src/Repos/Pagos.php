@@ -57,6 +57,9 @@ final class Pagos extends Repositorio
         $comp = self::conComprobante()
             ? 'pg.comprobante_tipo, pg.comprobante_numero, ar.uuid, ar.nombre_original, ar.mime, ar.tamano_bytes, ar.es_enlace, ar.url_externa,'
             : 'NULL AS comprobante_tipo, NULL AS comprobante_numero, NULL AS uuid,';
+        // La psicóloga que cobra a sus pacientes recibe solo los pagos de
+        // ellos: el corte va en el WHERE, como en Pacientes.
+        [$soloMios, $parMios] = Auth::soloMisPacientes('pg.paciente_id');
         $joinComp = self::conComprobante()
             ? 'LEFT JOIN archivos ar ON ar.id = pg.comprobante_archivo_id AND ar.eliminado_en IS NULL'
             : '';
@@ -69,8 +72,9 @@ final class Pagos extends Repositorio
                LEFT JOIN personas pac    ON pac.id = pg.paciente_id
                LEFT JOIN metodos_pago mp ON mp.id = pg.metodo_pago_id
                LEFT JOIN citas cit       ON cit.id = pg.cita_id
-              WHERE pg.anulado_en IS NULL
-              ORDER BY pg.fecha, pg.id"
+              WHERE pg.anulado_en IS NULL{$soloMios}
+              ORDER BY pg.fecha, pg.id",
+            $parMios
         ) as $f) {
             $salida[] = [
                 'id'          => (string) $f['uid'],
@@ -113,6 +117,10 @@ final class Pagos extends Repositorio
         $paquetes  = $this->paquetesActivos();
         $usuarioId = Auth::usuarioId();
         $uids = [];
+        // Quien ve solo lo suyo guarda solo lo suyo: su lista trae los pagos
+        // de SUS pacientes, y si la baja mirara todo, su primer cobro anularía
+        // los pagos del resto del centro.
+        $veTodo = Auth::veTodoElCentro();
 
         foreach ($valor as $item) {
             if (!is_array($item)) {
@@ -129,8 +137,15 @@ final class Pagos extends Repositorio
             }
 
             $uid = self::txt($item['id'] ?? '') ?: self::nuevoUid();
-            $uids[] = $uid;
             $pacienteId = $pacientes[$pacUid];
+            if (!$veTodo) {
+                $deQuien = Database::valor('SELECT paciente_id FROM pagos WHERE uid = ?', [$uid]);
+                if (!Auth::atiendeA($pacienteId)
+                    || ($deQuien !== null && !Auth::atiendeA((int) $deQuien))) {
+                    continue;   // no es paciente suyo: no se toca
+                }
+            }
+            $uids[] = $uid;
             $tipoPanel  = self::txt($item['paymentType'] ?? 'otro');
 
             Database::query(
@@ -214,14 +229,15 @@ final class Pagos extends Repositorio
 
         // El mismo freno que las demás: sin él, una lectura fallida anulaba
         // todos los pagos de una vez.
+        [$soloMios, $parMios] = Auth::soloMisPacientes('paciente_id');
         self::noVaciarTodo('pagos', $uids, (int) Database::valor(
-            "SELECT COUNT(*) FROM pagos WHERE anulado_en IS NULL AND categoria IN ('Paciente','Colegio')"));
+            "SELECT COUNT(*) FROM pagos WHERE anulado_en IS NULL AND categoria IN ('Paciente','Colegio'){$soloMios}", $parMios));
 
         // Un pago eliminado en el panel se ANULA: queda el rastro contable de
         // que existió y de cuándo se dio de baja.
         $sql = 'UPDATE pagos SET anulado_en = NOW(), anulado_por = ?
-                 WHERE anulado_en IS NULL AND categoria IN (\'Paciente\',\'Colegio\')';
-        $par = [$usuarioId];
+                 WHERE anulado_en IS NULL AND categoria IN (\'Paciente\',\'Colegio\')' . $soloMios;
+        $par = [$usuarioId, ...$parMios];
         if ($uids !== []) {
             $sql .= ' AND (uid IS NULL OR uid NOT IN (' . implode(',', array_fill(0, count($uids), '?')) . '))';
             $par = [...$par, ...$uids];

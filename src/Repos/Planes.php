@@ -25,7 +25,20 @@ use Centro\Database;
  */
 final class Planes
 {
-    private const TIPOS = ['Paquete', 'Sesiones'];
+    /** Compartido: usa el paquete de otro paciente (la mamá que consume del
+     *  paquete del hijo). Necesita la migración 54. */
+    private const TIPOS = ['Paquete', 'Sesiones', 'Compartido'];
+
+    /** ¿Ya está cargada la migración 54 (precio y titular)? Subir el código
+     *  antes que la migración no debe dejar la bandeja vacía. */
+    private static function conPrecio(): bool
+    {
+        static $si = null;
+        return $si ??= (int) Database::valor(
+            "SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = DATABASE() AND table_name = 'planes_sugeridos' AND column_name = 'titular_id'"
+        ) > 0;
+    }
 
     /**
      * ¿Esta sesión activa planes, o solo los sugiere?
@@ -72,8 +85,12 @@ final class Planes
         $todos = self::puedeActivar() || Auth::veTodoElCentro();
         $mia   = Auth::personaId() ?? -1;
 
+        $extra = self::conPrecio()
+            ? 'ps.precio, tt.uid AS titularId, tt.nombre_completo AS titularNombre,'
+            : 'NULL AS precio, NULL AS titularId, NULL AS titularNombre,';
+        $joinT = self::conPrecio() ? 'LEFT JOIN personas tt ON tt.id = ps.titular_id' : '';
         $filas = Database::todos(
-            "SELECT ps.uid, ps.codigo, ps.tipo, ps.sesiones, ps.concepto, ps.frecuencia,
+            "SELECT ps.uid, ps.codigo, ps.tipo, ps.sesiones, {$extra} ps.concepto, ps.frecuencia,
                     ps.nota, ps.cita_uid AS citaUid, ps.estado,
                     ps.sugerido_en AS sugeridoEn, ps.resuelto_en AS resueltoEn,
                     ps.nota_respuesta AS notaRespuesta,
@@ -88,6 +105,7 @@ final class Planes
                LEFT JOIN personas pr ON pr.id = ps.profesional_id
                LEFT JOIN usuarios u  ON u.id = ps.sugerido_por
                LEFT JOIN usuarios ur ON ur.id = ps.resuelto_por
+               {$joinT}
               WHERE (ps.estado = 'Pendiente' OR ps.resuelto_en >= NOW() - INTERVAL 90 DAY)
                 AND (? = 1 OR ps.profesional_id = ? OR pa.profesional_id = ?)
               ORDER BY ps.estado <> 'Pendiente', ps.sugerido_en DESC",
@@ -95,6 +113,7 @@ final class Planes
         );
         return array_map(static function (array $f): array {
             $f['sesiones'] = $f['sesiones'] === null ? null : (int) $f['sesiones'];
+            $f['precio']   = $f['precio'] === null ? null : (float) $f['precio'];
             return $f;
         }, $filas);
     }
@@ -119,12 +138,20 @@ final class Planes
         $frec     = trim((string) ($c['frecuencia'] ?? ''));
         $nota     = trim((string) ($c['nota'] ?? ''));
         $citaUid  = trim((string) ($c['citaUid'] ?? ''));
+        $precio   = round((float) ($c['precio'] ?? 0), 2);
+        $titUid   = trim((string) ($c['titularId'] ?? ''));
 
         if (!in_array($tipo, self::TIPOS, true)) {
             return ['ok' => false, 'error' => 'Elige si es un paquete o sesiones sueltas.'];
         }
         if ($concepto === '') {
             return ['ok' => false, 'error' => 'Escribe de qué es el plan (por ejemplo: Terapia, Evaluación).'];
+        }
+        if ($tipo === 'Compartido' && !self::conPrecio()) {
+            return ['ok' => false, 'error' => 'Falta actualizar la base de datos para los paquetes compartidos. Avísale a administración.'];
+        }
+        if ($precio < 0 || $precio > 100000) {
+            return ['ok' => false, 'error' => 'El precio no es válido.'];
         }
         if ($tipo === 'Paquete' && ($sesiones < 1 || $sesiones > 200)) {
             return ['ok' => false, 'error' => 'Pon cuántas sesiones tendría el paquete.'];
@@ -145,6 +172,26 @@ final class Planes
         $pacId = (int) $pac['id'];
         if (!self::esMiPaciente($pacId)) {
             return ['ok' => false, 'error' => 'Solo puedes sugerir el plan de tus pacientes.'];
+        }
+        // Compartido: el dueño del paquete tiene que ser otro paciente suyo
+        // y tener un paquete en curso; si no, no hay bolsa de dónde descontar.
+        $titId = null;
+        if ($tipo === 'Compartido') {
+            $tit = Database::uno(
+                "SELECT p.id FROM personas p JOIN pacientes pa ON pa.persona_id = p.id
+                  WHERE p.uid = ? AND p.eliminado_en IS NULL", [$titUid]);
+            if ($tit === null || (int) $tit['id'] === $pacId) {
+                return ['ok' => false, 'error' => 'Elige de qué paciente es el paquete que va a usar.'];
+            }
+            $titId = (int) $tit['id'];
+            if (!self::esMiPaciente($titId)) {
+                return ['ok' => false, 'error' => 'Ese paquete es de un paciente que no atiendes tú. Pídeselo a administración.'];
+            }
+            if (Database::valor("SELECT 1 FROM paciente_paquetes WHERE paciente_id = ? AND estado = 'Activo' AND sesiones_totales > 0 AND titular_id IS NULL", [$titId]) === null) {
+                return ['ok' => false, 'error' => 'Ese paciente no tiene un paquete en curso del cual descontar.'];
+            }
+            $sesiones = 0;
+            $precio = 0.0;
         }
         // A nombre de quién queda: de la profesional que lo sugiere; si
         // lo carga administración, del profesional del paciente.
@@ -168,6 +215,7 @@ final class Planes
                   WHERE uid = ?',
                 [...$datos, $profId, Auth::usuarioId(), $ya['uid']]
             );
+            self::guardarPrecio((string) $ya['uid'], $precio, $titId);
             Auth::auditar('PLAN_CORREGIDO', Auth::usuarioId(), ['codigo' => $ya['codigo']], 'planes_sugeridos');
             return ['ok' => true, 'uid' => (string) $ya['uid'], 'codigo' => (string) $ya['codigo'], 'corregido' => true];
         }
@@ -188,8 +236,22 @@ final class Planes
             );
             return $codigo;
         });
+        self::guardarPrecio($uid, $precio, $titId);
         Auth::auditar('PLAN_SUGERIDO', Auth::usuarioId(), ['codigo' => $codigo], 'planes_sugeridos');
         return ['ok' => true, 'uid' => $uid, 'codigo' => (string) $codigo, 'corregido' => false];
+    }
+
+    /** El precio propuesto y el dueño del paquete, aparte del INSERT para que
+     *  el código funcione aunque la migración 54 todavía no esté cargada. */
+    private static function guardarPrecio(string $uid, float $precio, ?int $titId): void
+    {
+        if (!self::conPrecio()) {
+            return;
+        }
+        Database::query(
+            'UPDATE planes_sugeridos SET precio = ?, titular_id = ? WHERE uid = ?',
+            [$precio > 0 ? $precio : null, $titId, $uid]
+        );
     }
 
     /**

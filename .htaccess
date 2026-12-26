@@ -1,18 +1,52 @@
-# El panel no debe quedar guardado en el navegador.
+# Cómo guarda el navegador la pantalla.
 #
-# Sin esto, después de una mejora se sigue viendo la pantalla vieja y parece
-# que el arreglo no se aplicó: pasó con el cálculo de Finanzas, que ya estaba
-# corregido en el servidor pero el navegador seguía mostrando la copia
-# anterior. Los datos vienen de la base de datos, así que no hay nada que
-# ganar guardando la pantalla.
+# El panel pesa casi 2 MB y antes se bajaba ENTERO cada vez que alguien lo
+# abría («no-store»), por miedo a que se quedara con una copia vieja. Ahora
+# el navegador lo guarda, pero PREGUNTA antes de usarlo («no-cache» + su
+# huella ETag): si no cambió, el servidor contesta «sigue igual» en un
+# instante y no se baja nada; si cambió, baja el nuevo. Así no hay copia
+# vieja posible y la apertura es casi inmediata. Lo que sale de PHP (los
+# datos) no se guarda nunca: son historias clínicas y pagos.
 <IfModule mod_headers.c>
-  <FilesMatch "\.(html|php)$">
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+  <FilesMatch "\.php$">
     Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
     Header set Pragma "no-cache"
-    Header unset ETag
+  </FilesMatch>
+  <FilesMatch "\.(png|jpe?g|svg|ico|webp|woff2?)$">
+    Header set Cache-Control "public, max-age=604800"
   </FilesMatch>
 </IfModule>
-FileETag None
+FileETag MTime Size
+
+# =====================================================================
+#  Protecciones del navegador
+#
+#  Son instrucciones que el sitio le da al navegador de quien lo abre, y
+#  cierran las formas más comunes de robar datos de una página así:
+#  - HSTS: el navegador ya no intenta entrar sin candado, ni una vez. Sin
+#    esto, en un WiFi público la primera visita puede ser interceptada.
+#  - Marcos: ninguna otra página puede meter el panel dentro de la suya
+#    para engañar a alguien y que escriba su clave ahí («clickjacking»).
+#  - nosniff: un archivo subido se abre como lo que dice ser, no como
+#    código: una «foto» que en realidad es un programa no se ejecuta.
+#  - Referrer: al abrir un enlace externo (WhatsApp, Maps) no se le manda
+#    la dirección interna del panel.
+#  - Permisos: el panel no usa cámara, micrófono ni ubicación del equipo;
+#    se apagan para que nada inyectado pueda pedirlos.
+# =====================================================================
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  Header always set Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+  Header always set X-Permitted-Cross-Domain-Policies "none"
+  Header always unset X-Powered-By
+</IfModule>
 
 # =====================================================================
 #  Lo que NUNCA se sirve por HTTP

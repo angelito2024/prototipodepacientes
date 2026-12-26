@@ -389,7 +389,7 @@ try {
         // calculada con patientBalance(), que es la cuenta que vale.
         case 'publicar_deudas':
             Auth::exigir();
-            if (Http::metodo() !== 'POST' || !Auth::puede('pagos.ver')) {
+            if (Http::metodo() !== 'POST' || !Auth::puede('pagos.ver|pagos.propios')) {
                 Http::error('Solo quien ve los pagos puede publicar las deudas.', 403);
             }
             $c = Http::cuerpo();

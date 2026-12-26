@@ -409,6 +409,30 @@ final class Auth
                                    AND up.concedido = 0)',
             [$usuarioId, $usuarioId, $usuarioId]
         ), 'clave');
+        // Las secciones que este perfil no puede leer. El panel no las pide:
+        // antes pedía todas y el servidor rechazaba una decena en cada entrada
+        // —más de 200 rechazos por semana anotados a nombre de una psicóloga
+        // que no había hecho nada—, y cada pedido inútil retrasaba la carga.
+        $tiene = array_flip($u['permisos']);
+        $u['noPuedeLeer'] = array_values(array_filter(
+            \Centro\Colecciones::ORDEN,
+            static function (string $clave) use ($tiene): bool {
+                if (\Centro\Colecciones::esDeCadaUsuario($clave)) {
+                    return false;
+                }
+                $p = \Centro\Colecciones::permiso($clave, false);
+                if ($p === null) {
+                    return false;
+                }
+                // «a|b»: con uno de los dos ya la puede leer.
+                foreach (explode('|', $p) as $x) {
+                    if (isset($tiene[$x])) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        ));
         return $u;
     }
 
@@ -420,7 +444,13 @@ final class Auth
         }
         static $cache = [];
         $cache[$id] ??= self::perfil($id)['permisos'];
-        return in_array($permiso, $cache[$id], true);
+        // «a|b»: basta con uno de los dos.
+        foreach (explode('|', $permiso) as $p) {
+            if (in_array($p, $cache[$id], true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static function auditar(string $accion, ?int $usuarioId, array $datos, string $tabla = 'usuarios'): void
