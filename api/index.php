@@ -70,6 +70,20 @@ try {
             ]);
             // no break: Http::ok() termina la ejecución
 
+        case 'pedir_reinicio':
+            // Sin sesión: es justo para quien no puede entrar.
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            $c = Http::cuerpo();
+            Http::ok(\Centro\Repos\Usuarios::pedirReinicio((string) ($c['usuario'] ?? '')));
+
+        case 'pedidos_clave':
+            Auth::exigir();
+            if (!Auth::puede('usuarios.editar')) {
+                Http::ok(['pedidos' => []]);
+            }
+            Http::ok(['pedidos' => \Centro\Repos\Usuarios::pedidosDeReinicio()]);
         case 'login':
             if (Http::metodo() !== 'POST') {
                 Http::error('Método no permitido.', 405);

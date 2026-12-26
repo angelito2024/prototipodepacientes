@@ -36,20 +36,41 @@ final class Pagos extends Repositorio
         return 'payments';
     }
 
+    /**
+     * Si la base ya tiene las columnas del comprobante (db/53). Sin esto,
+     * subir el programa antes que la migración dejaba la lectura rota y el
+     * panel con «Pagos (0)»: justo lo que pasó con las citas el 30/10.
+     */
+    private static function conComprobante(): bool
+    {
+        static $si = null;
+        return $si ??= (int) Database::valor(
+            "SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = DATABASE() AND table_name = 'pagos' AND column_name = 'comprobante_numero'"
+        ) === 1;
+    }
+
     public function leer(): array
     {
         $inverso = array_flip(self::TIPOS);
         $salida = [];
+        $comp = self::conComprobante()
+            ? 'pg.comprobante_tipo, pg.comprobante_numero, ar.uuid, ar.nombre_original, ar.mime, ar.tamano_bytes, ar.es_enlace, ar.url_externa,'
+            : 'NULL AS comprobante_tipo, NULL AS comprobante_numero, NULL AS uuid,';
+        $joinComp = self::conComprobante()
+            ? 'LEFT JOIN archivos ar ON ar.id = pg.comprobante_archivo_id AND ar.eliminado_en IS NULL'
+            : '';
         foreach (Database::todos(
-            'SELECT pg.uid, pg.fecha, pg.hora, pg.monto, pg.concepto, pg.tipo_pago,
-                    pg.numero_recibo,
+            "SELECT pg.uid, pg.fecha, pg.hora, pg.monto, pg.concepto, pg.tipo_pago,
+                    pg.numero_recibo, {$comp}
                     mp.nombre AS metodo, pac.uid AS paciente_uid, cit.uid AS cita_uid
                FROM pagos pg
+               {$joinComp}
                LEFT JOIN personas pac    ON pac.id = pg.paciente_id
                LEFT JOIN metodos_pago mp ON mp.id = pg.metodo_pago_id
                LEFT JOIN citas cit       ON cit.id = pg.cita_id
               WHERE pg.anulado_en IS NULL
-              ORDER BY pg.fecha, pg.id'
+              ORDER BY pg.fecha, pg.id"
         ) as $f) {
             $salida[] = [
                 'id'          => (string) $f['uid'],
@@ -67,6 +88,11 @@ final class Pagos extends Repositorio
                 // migracion 40 no tenian ninguno; de ahi en adelante lo pone
                 // el servidor al guardarlos.
                 'numeroRecibo' => self::nz($f['numero_recibo'] ?? null),
+                // El papel que se le entregó: el recibo de este sistema o la
+                // boleta/factura de SUNAT (db/53). Sin nada, «pendiente».
+                'comprobante'       => $f['uuid'] !== null ? \Centro\Archivos::aJson($f) : null,
+                'comprobanteTipo'   => self::nz($f['comprobante_tipo'] ?? null),
+                'comprobanteNumero' => self::nz($f['comprobante_numero'] ?? null),
             ];
         }
         return $salida;
@@ -134,6 +160,19 @@ final class Pagos extends Repositorio
                     $usuarioId,
                 ]
             );
+            // El comprobante va aparte del INSERT: un panel viejo que no
+            // manda estos campos no tiene por qué borrar lo que ya se subió.
+            if (self::conComprobante()
+                && (array_key_exists('comprobante', $item) || array_key_exists('comprobanteTipo', $item))) {
+                $archivoId = \Centro\Archivos::resolver($item['comprobante'] ?? null, $usuarioId);
+                $tipoC = mb_substr(self::txt($item['comprobanteTipo'] ?? ''), 0, 30);
+                $numC  = mb_substr(self::txt($item['comprobanteNumero'] ?? ''), 0, 40);
+                Database::query(
+                    'UPDATE pagos SET comprobante_archivo_id = ?, comprobante_tipo = ?, comprobante_numero = ?
+                      WHERE uid = ?',
+                    [$archivoId, $tipoC !== '' ? $tipoC : null, $numC !== '' ? $numC : null, $uid]
+                );
+            }
 
             /* El numero del comprobante lo pone el SERVIDOR, y despues de que
                el pago exista.

@@ -410,6 +410,85 @@ final class Usuarios extends Repositorio
         return $r;
     }
     /**
+     * «Olvidé mi contraseña». No hay correo ni SMS con que comprobar que
+     * quien pide es la dueña de la cuenta, y dejar que alguien reinicie
+     * una clave sabiendo solo un DNI —que está en el carné y en la ficha—
+     * sería regalar la cuenta. Así que el pedido no reinicia nada: queda
+     * anotado y le llega a administración, que la conoce y se la reinicia.
+     * La respuesta es siempre la misma, exista o no el usuario, para que
+     * esta puerta no sirva para averiguar quién tiene cuenta.
+     */
+    public static function pedirReinicio(string $usuario): array
+    {
+        $usuario = strtolower(trim($usuario));
+        $ip = \Centro\Http::ipBinaria();
+        $recientes = (int) Database::valor(
+            "SELECT COUNT(*) FROM auditoria
+              WHERE accion = 'PEDIDO_CLAVE' AND ip <=> ? AND creado_en > NOW() - INTERVAL 15 MINUTE",
+            [$ip]
+        );
+        if ($recientes < 5 && $usuario !== '' && strlen($usuario) <= 60) {
+            $id = Database::valor(
+                'SELECT id FROM usuarios WHERE usuario = ? AND activo = 1', [$usuario]
+            );
+            Database::query(
+                "INSERT INTO auditoria (tabla, registro_id, accion, usuario_id, datos_despues, ip, user_agent)
+                 VALUES ('usuarios', ?, 'PEDIDO_CLAVE', NULL, ?, ?, ?)",
+                [$id, json_encode(['usuario' => $usuario], JSON_UNESCAPED_UNICODE),
+                 $ip, \Centro\Http::userAgent()]
+            );
+        }
+        $tel = Database::hayTabla('centro_config')
+            ? (string) (Database::valor('SELECT telefono FROM centro_config ORDER BY id LIMIT 1') ?? '')
+            : '';
+        return ['telefonoCentro' => $tel];
+    }
+
+    /** Los pedidos de los últimos 7 días que nadie resolvió todavía. */
+    public static function pedidosDeReinicio(): array
+    {
+        if (!Database::hayTabla('personas')) {
+            return [];
+        }
+        $filas = Database::todos(
+            "SELECT a.registro_id AS id, MAX(a.creado_en) AS cuando, MIN(a.creado_en) AS primero, COUNT(*) AS veces,
+                    u.usuario, u.nombre_completo, per.uid AS persona_uid, per.telefono
+               FROM auditoria a
+               JOIN usuarios u ON u.id = a.registro_id AND u.activo = 1
+          LEFT JOIN personas per ON per.id = u.persona_id
+              WHERE a.accion = 'PEDIDO_CLAVE' AND a.registro_id IS NOT NULL
+                AND a.creado_en > NOW() - INTERVAL 7 DAY
+           GROUP BY a.registro_id, u.usuario, u.nombre_completo, per.uid, per.telefono
+           ORDER BY cuando DESC"
+        );
+        $out = [];
+        foreach ($filas as $f) {
+            // Resuelto: se le reinició la clave, o entró bien, después del primer pedido.
+            $resuelto = Database::valor(
+                "SELECT 1 FROM auditoria
+                  WHERE creado_en >= ?
+                    AND ((accion = 'RESTABLECER_CLAVE' AND JSON_UNQUOTE(JSON_EXTRACT(datos_despues, '$.usuario')) = ?)
+                      OR (accion = 'LOGIN' AND usuario_id = ?
+                          AND JSON_UNQUOTE(JSON_EXTRACT(datos_despues, '$.resultado')) <> 'fallido'))
+                  LIMIT 1",
+                [$f['primero'], $f['usuario'], (int) $f['id']]
+            );
+            if ($resuelto !== null) {
+                continue;
+            }
+            $out[] = [
+                'id'        => (int) $f['id'],
+                'usuario'   => $f['usuario'],
+                'nombre'    => $f['nombre_completo'],
+                'personaId' => $f['persona_uid'],
+                'telefono'  => (string) ($f['telefono'] ?? ''),
+                'cuando'    => $f['cuando'],
+                'veces'     => (int) $f['veces'],
+            ];
+        }
+        return $out;
+    }
+    /**
      * Un nombre de usuario a partir del nombre de la persona:
      * «Rosa Díaz Quispe» -> «rosa.diaz». Si ya está tomado, prueba
      * «rosa.diaz2», «rosa.diaz3»…

@@ -48,6 +48,17 @@ try {
         Http::error('Ese archivo es de un paciente que no está asignado a ti.', 403);
     }
 
+    // El comprobante de un pago es plata del centro: lo abre quien ve los pagos.
+    try {
+        $deUnPago = Database::valor('SELECT 1 FROM pagos WHERE comprobante_archivo_id = ? LIMIT 1', [(int) $a['id']]) !== null;
+    } catch (\Throwable) {
+        $deUnPago = false;   // base sin la migración 53: todavía no hay comprobantes de pago
+    }
+    if ($deUnPago && !Auth::puede('pagos.ver')) {
+        Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['archivo' => $uuid], 'archivos');
+        Http::error('Ese comprobante es de un pago, y tu perfil no ve los pagos.', 403);
+    }
+
     if ((int) $a['es_enlace'] === 1) {
         header('Location: ' . $a['url_externa'], true, 302);
         exit;

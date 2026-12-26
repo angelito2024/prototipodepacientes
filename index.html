@@ -903,6 +903,11 @@
   .quienEntro .sub{font-size:11.5px;color:var(--ink-mute);}
   .iniciales{width:34px;height:34px;border-radius:50%;flex:none;display:grid;place-items:center;
     background:var(--primary);color:#fff;font-weight:700;font-size:13px;letter-spacing:.03em;}
+#cargandoPanel{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg,#f6f4ef) 82%,transparent);backdrop-filter:blur(2px)}
+.cargandoCaja{display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px 34px;border-radius:16px;background:var(--surface,#fff);box-shadow:0 10px 30px rgba(0,0,0,.12);color:var(--text,#1b2b33)}
+.cargandoCaja span{font-size:13px;opacity:.7}
+.cargandoRueda{width:38px;height:38px;border-radius:50%;border:4px solid color-mix(in srgb,var(--primary,#24546C) 20%,transparent);border-top-color:var(--primary,#24546C);animation:girarCarga .8s linear infinite}
+@keyframes girarCarga{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
@@ -941,8 +946,14 @@
       </div></div>
     <p id="loginError" class="hint" style="color:var(--alert);display:none;margin-top:4px" role="alert">Usuario o clave incorrectos.</p>
     <button class="btn loginBtn" onclick="attemptLogin()">Ingresar al sistema →</button>
-    <p class="hint" style="margin-top:16px">¿Olvidaste tu contraseña? Pídele a administración que te la
-      reinicie: vuelve a ser tu DNI y eliges una nueva.</p>
+    <p style="margin-top:16px"><a href="#" onclick="abrirOlvido();return false" style="font-weight:600">¿Olvidaste tu contraseña?</a></p>
+    <div id="olvidoBox" style="display:none;text-align:left;margin-top:8px;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface-alt)">
+      <p class="hint" style="margin:0 0 8px">Escribe tu DNI y administración te la reinicia: vuelve a ser tu DNI y al entrar eliges una nueva.</p>
+      <div style="display:flex;gap:6px"><input id="olvido_dni" inputmode="numeric" placeholder="Tu DNI" style="flex:1"
+        onkeydown="if(event.key==='Enter') pedirReinicioDeClave(document.getElementById('olvidoBtn'))">
+      <button class="btn small" id="olvidoBtn" onclick="pedirReinicioDeClave(this)">Pedir reinicio</button></div>
+      <div id="olvidoRes"></div>
+    </div>
   </div>
   </div>
 </div>
@@ -1785,10 +1796,24 @@ async function apiPut(key, value, bajas){
    vacía sin saber si faltaba cargarlas o si el problema era otro. */
 const FALLOS_DE_CARGA = new Map();
 
+/* Al entrar, todas las secciones se piden A LA VEZ y después se van
+   tomando en el orden de siempre. Antes iban una detrás de otra: treinta
+   pedidos de medio segundo cada uno en el hosting, 15 a 20 segundos con
+   la pantalla quieta. */
+let PRECARGA = null;
+function precargarColecciones(claves){
+  if(STORAGE_MODE !== 'api') return;
+  PRECARGA = new Map();
+  claves.forEach(k=>{ const p = apiGet(k); p.catch(()=>{}); PRECARGA.set(k, p); });
+}
+function leerDeApi(key){
+  if(PRECARGA && PRECARGA.has(key)){ const p = PRECARGA.get(key); PRECARGA.delete(key); return p; }
+  return apiGet(key);
+}
 async function getColl(key, fallback){
   if(STORAGE_MODE==='api'){
     try{
-      const v = await apiGet(key);
+      const v = await leerDeApi(key);
       FALLOS_DE_CARGA.delete(key);
       return (v===null || v===undefined) ? fallback : v;
     }catch(e){
@@ -2822,6 +2847,13 @@ async function loadAll(){
     currentTab = 'personal';
     return;
   }
+  precargarColecciones(['patients','appointments','professionals','practicantes','services','payments',
+    'expenses','calendarEvents','products','centerInfo','roomUsage','attendanceLog','talleres',
+    'personalEntries','categoriasPersonales','personalConfig','prestamos','recaudaciones','juntas',
+    'cie10','pruebas','pruebaAplicaciones','materiales','materialEntregas','practicanteInvitaciones',
+    ...(puedo('citas.ver') ? ['atencionesExternas'] : []),
+    ...(puedo('pagos.ver') ? ['alquilerSillas'] : []),
+    'usuarios','authConfig']);
   DB.patients = await getColl('patients', []);
   // Migración: acompañantes que antes eran texto libre ("Nombre - DNI" por línea) se convierten
   // en una lista estructurada con nombre/DNI/teléfono/correo, para poder contactarlos también.
@@ -2902,6 +2934,7 @@ async function loadAll(){
   DB.alquilerSillas = (puedo('pagos.ver') && !SOLO_PERSONAL) ? await getColl('alquilerSillas', {stock:70, precioSugerido:null, pedidos:[]}) : {stock:70, precioSugerido:null, pedidos:[]};
   // Los planes que sugirieron las profesionales y esperan activación (db/46).
   await cargarPlanes();
+  await cargarPedidosDeClave();
   // Quién del equipo tiene acceso al sistema. Hace falta desde el arranque
   // para poder decirlo en la fila de cada persona, y no solo en Datos del
   // centro. Quien no administra cuentas recibe una lista vacía y los
@@ -4354,7 +4387,8 @@ function pendingAlertCount(){
       ? planesPendientes().length : 0;
     // Sillas que hay que llevar o recoger, y si faltan para algún día.
     const sillas = typeof sillasParaAlertas==='function' ? sillasParaAlertas() : 0;
-    return citas + pagos + informes + pruebas + material + afuera + planes + sillas;
+    const claves = (typeof pedidosDeClave!=='undefined') ? pedidosDeClave.length : 0;
+    return citas + pagos + informes + pruebas + material + afuera + planes + sillas + claves;
   }catch(e){ return 0; }
 }
 
@@ -17307,6 +17341,7 @@ function viewAccesos(){
   return `
     <div class="sectiontitle"><h2>Accesos al sistema</h2>
       <div><button class="btn" onclick="abrirDarAcceso()">➕ Dar acceso a alguien</button></div></div>
+    ${bloqueDePedidosDeClave()}
 
     <div class="kpi-grid">
       <div class="kpi ${conCuenta? 'ok':'warn'}"><div class="num">${conCuenta}</div>
@@ -17493,6 +17528,66 @@ async function crearAccesoPersonaNueva(btn){
     caja.innerHTML = `<p class="hint alert">No se pudo conectar con el servidor.</p>`; btn.disabled=false;
   }
 }
+/* ============ «OLVIDÉ MI CONTRASEÑA» ============
+   Sin correo ni SMS no hay cómo comprobar que quien pide es la dueña de
+   la cuenta, y un DNI lo sabe cualquiera. Por eso el pedido no reinicia
+   nada solo: le llega a administración (Alertas y Accesos), que conoce a
+   la persona, toca «Reiniciar y enviarle» y le manda su acceso por
+   WhatsApp. Mientras, la pantalla ofrece escribirle al centro. */
+function abrirOlvido(){
+  const box = document.getElementById('olvidoBox');
+  box.style.display = box.style.display==='none' ? 'block' : 'none';
+  const u = (document.getElementById('login_user').value||'').trim();
+  const d = document.getElementById('olvido_dni');
+  if(u && !d.value) d.value = u;
+  if(box.style.display==='block') d.focus();
+}
+async function pedirReinicioDeClave(btn){
+  const dni = (document.getElementById('olvido_dni').value||'').trim();
+  const res = document.getElementById('olvidoRes');
+  if(dni.length < 3){ res.innerHTML = '<p class="hint alert" style="margin:8px 0 0">Escribe tu DNI.</p>'; return; }
+  btn.disabled = true; btn.textContent = 'Enviando…';
+  try{
+    const r = await fetch(`${API_URL}?accion=pedir_reinicio`, {method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({usuario: dni})});
+    const j = await r.json();
+    const tel = String((j && j.telefonoCentro)||'').replace(/\D/g,'');
+    const texto = `${saludoDelDia()}, soy la persona con DNI ${dni}. Olvidé mi contraseña del sistema del centro, ¿me la pueden reiniciar, por favor? Gracias.`;
+    const wa = tel ? `https://wa.me/${tel.length===9 ? '51'+tel : tel}?text=${encodeURIComponent(texto)}` : '';
+    res.innerHTML = `<p style="margin:10px 0 6px;color:var(--ok)"><b>Listo, tu pedido llegó a administración.</b></p>
+      <p class="hint" style="margin:0 0 8px">Te van a reiniciar la clave y mandarte tu acceso por WhatsApp. Entrarás con tu DNI como usuario y como clave, y el sistema te pedirá crear una nueva.</p>
+      ${wa ? `<a class="btn small secondary" href="${wa}" target="_blank" rel="noopener">📲 Avisarle al centro por WhatsApp</a>` : ''}`;
+  }catch(e){
+    res.innerHTML = '<p class="hint alert" style="margin:8px 0 0">No se pudo enviar. Revisa tu internet o avísale a administración.</p>';
+  }finally{ btn.disabled = false; btn.textContent = 'Pedir reinicio'; }
+}
+
+/* Los pedidos, del lado de administración. */
+let pedidosDeClave = [];
+async function cargarPedidosDeClave(){
+  if(STORAGE_MODE!=='api' || !puedo('usuarios.editar')){ pedidosDeClave = []; return; }
+  try{ const j = await (await fetch(`${API_URL}?accion=pedidos_clave`, {credentials:'same-origin'})).json();
+       pedidosDeClave = j.ok ? (j.pedidos||[]) : []; }catch(e){ pedidosDeClave = []; }
+}
+function coleccionDeCuenta(personaId){
+  if((DB.professionals||[]).some(p=>p.id===personaId)) return 'professionals';
+  if((DB.practicantes||[]).some(p=>p.id===personaId)) return 'practicantes';
+  return 'personal';
+}
+function bloqueDePedidosDeClave(){
+  if(!pedidosDeClave.length) return '';
+  return `<div class="card" style="border-left:4px solid var(--warn)">
+    <h3 style="margin-top:0">🔑 Pidieron reiniciar su contraseña (${pedidosDeClave.length})</h3>
+    <p class="hint" style="margin-top:-4px">Lo pidieron desde la pantalla de entrada. Al tocar «Reiniciar y enviarle»,
+      su clave vuelve a ser su DNI y se arma el mensaje para mandárselo por WhatsApp.</p>
+    <div class="tablewrap"><table>${pedidosDeClave.map(p=>`<tr>
+      <td><b>${esc(p.nombre||p.usuario)}</b><span class="sub">Usuario ${esc(p.usuario)}</span></td>
+      <td><span class="sub">${esc(cuandoFue(p.cuando))}${p.veces>1?` · lo pidió ${p.veces} veces`:''}</span></td>
+      <td style="white-space:nowrap">${p.personaId
+        ? `<button class="btn small" onclick="reenviarCredenciales('${p.personaId}','${coleccionDeCuenta(p.personaId)}')">Reiniciar y enviarle</button>`
+        : `<span class="hint">Cuenta sin ficha: reiníciala desde Accesos</span>`}</td></tr>`).join('')}</table></div>
+  </div>`;
+}
 /* Volver a mandarle las credenciales.
    La clave no se puede releer —está guardada con hash, que es lo
    correcto—, así que "reenviar" es necesariamente "volver a ponerle su
@@ -17521,6 +17616,7 @@ async function reenviarCredenciales(personaId, coleccion){
     const j = await r.json();
     if(!j.ok){ showToast(j.error||'No se pudo.', false); return; }
     DB.usuarios = await getColl('usuarios', []);
+    await cargarPedidosDeClave();
     renderPanel();
     abrirEnvioDeTexto(`Credenciales de ${nombre}`,
       mensajeDeCredenciales({usuario: u.usuario, clave: dni, nombre}, persona),
@@ -19306,11 +19402,86 @@ async function deleteService(id){
 }
 
 /* ===================== PAGOS ===================== */
+/* ============ EL COMPROBANTE DE CADA PAGO ============
+   El pago quedaba registrado, pero el papel que se le dio al paciente no:
+   ni el recibo de este sistema ni la boleta o factura electrónica de SUNAT.
+   Ahora cada pago puede llevar su archivo, su tipo y su número, y mientras
+   no tenga nada sale «Pendiente», con un contador arriba que filtra.
+   El recibo de este sistema cuenta como entregado aunque no se suba el
+   archivo: el sistema lo puede volver a sacar cuando haga falta. */
+let pagosSoloSinComprobante = false;
+const TIPOS_DE_COMPROBANTE = ['Boleta electrónica (SUNAT)', 'Factura electrónica (SUNAT)', 'Recibo del sistema', 'Recibo por honorarios', 'Otro'];
+function comprobanteListo(pm){
+  return !!(pm.comprobante || pm.comprobanteTipo === 'Recibo del sistema');
+}
+function celdaDeComprobante(pm){
+  if(Number(pm.amount) <= 0) return '<span class="hint">—</span>';
+  const boton = `<button class="btn small secondary" onclick="abrirComprobanteDePago('${pm.id}')">`;
+  if(!comprobanteListo(pm)) return `<span class="chip warn">Pendiente</span> ${boton}📎 Subir</button>`;
+  const ver = pm.comprobante ? ` <a href="${esc(pm.comprobante.url || '#')}" target="_blank" rel="noopener" title="${esc(pm.comprobante.name||'')}">📎 Ver</a>` : '';
+  return `<span class="chip ok">✓ ${esc(pm.comprobanteTipo || 'Comprobante')}</span>${pm.comprobanteNumero ? `<span class="sub">${esc(pm.comprobanteNumero)}</span>` : ''}${ver}
+    ${boton}✏</button>`;
+}
+function abrirComprobanteDePago(id){
+  const pm = DB.payments.find(x => x.id === id); if(!pm) return;
+  const tipo = pm.comprobanteTipo || 'Boleta electrónica (SUNAT)';
+  document.getElementById('accesoModal').classList.add('open');
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">Comprobante del pago</h2>
+    <p class="hint" style="margin-top:-4px">${esc(findName(DB.patients, pm.patientId))} · ${esc(pm.date)} · <b>${fmtMoney(pm.amount)}</b> · ${esc(pm.concept||'')}</p>
+    <div class="field"><label>¿Qué se le entregó?</label>
+      <select id="cp_tipo" onchange="pintarTipoDeComprobante('${id}')">${TIPOS_DE_COMPROBANTE.map(x => `<option${x===tipo?' selected':''}>${x}</option>`).join('')}</select></div>
+    <div class="field"><label id="cp_numLabel">Número</label><input id="cp_num" value="${esc(pm.comprobanteNumero || '')}" placeholder="Ej.: B001-00123"></div>
+    <div class="field"><label>Archivo (PDF o foto, hasta 8 MB)</label><input type="file" id="cp_file" accept="application/pdf,image/*">
+      ${pm.comprobante ? `<p class="hint" style="margin:4px 0 0">Ya tiene: <a href="${esc(pm.comprobante.url||'#')}" target="_blank" rel="noopener">${esc(pm.comprobante.name||'archivo')}</a>.
+        Si eliges otro, reemplaza a este. <label style="font-weight:normal"><input type="checkbox" id="cp_quitar" style="width:auto"> Quitarlo</label></p>` : ''}</div>
+    <div id="cp_ayuda"></div>
+    <button class="btn" onclick="guardarComprobanteDePago('${id}', this)">Guardar</button>`;
+  pintarTipoDeComprobante(id);
+}
+function pintarTipoDeComprobante(id){
+  const pm = DB.payments.find(x => x.id === id) || {};
+  const tipo = (document.getElementById('cp_tipo')||{}).value;
+  const num = document.getElementById('cp_num'), ayuda = document.getElementById('cp_ayuda');
+  if(tipo === 'Recibo del sistema'){
+    if(num && !num.value && pm.numeroRecibo) num.value = pm.numeroRecibo;
+    num.placeholder = 'R-2026-00001';
+    ayuda.innerHTML = `<p class="hint">El recibo de este sistema cuenta como entregado aunque no subas el archivo: se puede volver a sacar cuando haga falta.
+      <a href="#" onclick="document.getElementById('accesoModal').classList.remove('open');showReceipt('${id}');return false">Ver el recibo</a></p>`;
+  } else {
+    num.placeholder = tipo.startsWith('Factura') ? 'Ej.: F001-00045' : tipo.startsWith('Boleta') ? 'Ej.: B001-00123' : 'Número del comprobante';
+    ayuda.innerHTML = tipo.includes('SUNAT')
+      ? '<p class="hint">Sube el PDF que te dio SUNAT (o la foto). Sin el archivo el pago sigue figurando como pendiente.</p>' : '';
+  }
+}
+async function guardarComprobanteDePago(id, btn){
+  const pm = DB.payments.find(x => x.id === id); if(!pm) return;
+  const tipo = document.getElementById('cp_tipo').value;
+  const numero = (document.getElementById('cp_num').value || '').trim();
+  const file = (document.getElementById('cp_file').files || [])[0];
+  const quitar = (document.getElementById('cp_quitar') || {}).checked;
+  if(file && file.size > 8 * 1024 * 1024){ alert('El archivo pesa más de 8 MB. Sube el PDF de SUNAT o una foto más liviana.'); return; }
+  let comprobante = quitar ? null : (pm.comprobante || null);
+  if(file) comprobante = {name: file.name, type: file.type, dataUrl: await leerComoDataUrl(file)};
+  if(tipo !== 'Recibo del sistema' && !comprobante && !confirm('No subiste ningún archivo: el pago va a seguir figurando como pendiente. ¿Guardar igual el tipo y el número?')) return;
+  const antes = {...pm};
+  Object.assign(pm, {comprobante, comprobanteTipo: tipo, comprobanteNumero: numero});
+  btn.disabled = true; btn.textContent = 'Guardando…';
+  const ok = await setColl('payments', DB.payments);
+  if(!ok){ Object.assign(pm, antes); btn.disabled = false; btn.textContent = 'Guardar'; showToast('No se pudo guardar. Intenta otra vez.', false); return; }
+  DB.payments = await getColl('payments', DB.payments);
+  document.getElementById('accesoModal').classList.remove('open');
+  showToast(comprobanteListo(pm) || file ? 'Comprobante guardado.' : 'Guardado. El comprobante sigue pendiente.');
+  renderPanel();
+}
 function viewPagos(){
-  const sorted=[...DB.payments].sort((a,b)=>b.date.localeCompare(a.date));
+  const sinComp = DB.payments.filter(pm => Number(pm.amount) > 0 && !comprobanteListo(pm));
+  const base = pagosSoloSinComprobante ? sinComp : DB.payments;
+  const sorted=[...base].sort((a,b)=>b.date.localeCompare(a.date));
   const rows = sorted.map(pm=>`<tr>
     <td>${pm.date}<br><span class="hint">${pm.time||''}</span></td><td>${findName(DB.patients,pm.patientId)}</td><td>${pm.concept}</td><td>${pm.method}</td>
     <td style="text-align:right">${fmtMoney(pm.amount)}</td>
+    <td>${celdaDeComprobante(pm)}</td>
     <td><button class="btn small secondary" onclick="editPayment('${pm.id}')">Editar</button> <button class="btn small secondary" onclick="showReceipt('${pm.id}')">Recibo</button> <button class="btn small danger" onclick="deletePayment('${pm.id}')">Eliminar</button></td>
   </tr>`).join('');
   const total = DB.payments.reduce((s,p)=>s+Number(p.amount||0),0);
@@ -19648,9 +19819,14 @@ function viewPagos(){
     </div>
     <h3 style="margin-top:6px">Pagos registrados</h3>
     <p class="hint">Este total es el dinero <b>que cobra el paciente en recepción</b> (incluye lo que luego se reparte con profesionales externos). El ingreso real del centro está en la pestaña Finanzas.</p>
-    <div class="kpi" style="margin-bottom:14px;max-width:240px"><div class="num">${fmtMoney(total)}</div><div class="label">Total histórico registrado</div></div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
+      <div class="kpi" style="max-width:240px;margin:0"><div class="num">${fmtMoney(total)}</div><div class="label">Total histórico registrado</div></div>
+      <div class="kpi ${sinComp.length ? 'warn' : 'ok'}" style="max-width:280px;margin:0;cursor:pointer" onclick="pagosSoloSinComprobante=!pagosSoloSinComprobante;renderPanel()" title="Tocar para ver solo los que faltan">
+        <div class="num">${sinComp.length}</div><div class="label">Pagos con comprobante pendiente${pagosSoloSinComprobante ? ' · mostrando solo estos' : ''}</div></div>
+    </div>
+    ${pagosSoloSinComprobante ? `<p class="hint">Mostrando solo los pagos sin comprobante. <a href="#" onclick="pagosSoloSinComprobante=false;renderPanel();return false">Ver todos</a></p>` : ''}
     <div class="tablewrap">
-      ${DB.payments.length? `<table><tr><th>Fecha</th><th>Paciente</th><th>Concepto</th><th>Método</th><th>Monto</th><th></th></tr>${rows}</table>`
+      ${DB.payments.length? `<table><tr><th>Fecha</th><th>Paciente</th><th>Concepto</th><th>Método</th><th>Monto</th><th>Comprobante</th><th></th></tr>${rows}</table>`
       : `<div class="empty">${DB.patients.length? 'Aún no hay pagos registrados.':'Primero agrega pacientes para poder registrar pagos.'}</div>`}
     </div>
 
@@ -22047,6 +22223,7 @@ function viewAlertas(){
 
   return `
     <div class="sectiontitle"><h2>Alertas y avisos</h2></div>
+    ${bloqueDePedidosDeClave()}
     ${bloqueDeOtroConsultorio()}
     ${bloqueDeSillas()}
     ${bloqueDePlanesPorActivar()}
@@ -34800,8 +34977,10 @@ function viewMetaMes(){
       <p class="hint" style="margin:8px 0 0">Cuenta solo atenciones <b>completadas</b> en MAGUSA; una cita agendada todavía no es trabajo hecho.
         «Días hábiles» son de lunes a sábado: van ${av.habHoy} de ${av.habMes}.</p></div>
 
-    <h3 style="margin-top:22px">Lo que hay que cubrir cada mes</h3>
-    <div class="row" style="gap:14px;align-items:stretch">${editorGastos}</div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:22px">
+      <h3 style="margin:0">Lo que hay que cubrir cada mes</h3>
+      <button class="btn small" onclick="abrirPasarGastosAFinanzas()" title="Que el margen del Resumen y Finanzas usen estos montos">📤 Usar estos gastos en Finanzas</button></div>
+    <div class="row" style="gap:14px;align-items:stretch;margin-top:10px">${editorGastos}</div>
     <p class="hint">La casilla de cada gasto dice si se suma a la meta. Los opcionales (publicidad, limpieza…) vienen sin marcar.</p>
 
     <div class="card" style="margin-top:14px">
@@ -34836,6 +35015,88 @@ function metaGasto(i, campo, valor){
   const m = metaDelCentro(); if(!m || !m.gastos[i]) return;
   m.gastos[i][campo] = campo === 'monto' ? (Number(valor)||0) : valor;
   guardarMeta();
+}
+/* ============ DE LA META A FINANZAS ============
+   La meta tiene los gastos reales del mes, pero el margen del Resumen y
+   Finanzas leen los gastos fijos de Finanzas, que se cargaron hace meses
+   con otros montos. Este paso los alinea: actualiza los que ya existen
+   (por nombre) y agrega los que faltan, como gastos fijos del centro.
+   Lo PERSONAL no pasa nunca: el colegio de los hijos no es un gasto del
+   centro y bajaría el margen con plata que no salió de la empresa.
+   Los meses ya pagados no cambian: esos pesan lo que de verdad costaron. */
+function claveDeGasto(s){
+  const n = String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const pares = [['alquiler','alquiler'],['luz','luz'],['servicios','luz'],['agua','luz'],['internet','internet'],
+    ['telefon','telefono'],['contador','contadora'],['claude','claude'],['imagen','imagenes'],['administr','administrativos'],
+    ['logist','logistica'],['publicidad','publicidad'],['limpieza','limpieza'],['mantenim','mantenimiento'],
+    ['licencia','licencias'],['web','web'],['prueba','pruebas']];
+  for(const [busca, clave] of pares) if(n.includes(busca)) return clave;
+  return n.replace(/[^a-z0-9]/g,'');
+}
+function categoriaDeGastoMeta(nombre){
+  const k = claveDeGasto(nombre);
+  if(k==='alquiler') return 'Alquiler';
+  if(['luz','internet','telefono'].includes(k)) return 'Servicios';
+  if(k==='publicidad') return 'Publicidad';
+  if(k==='limpieza') return 'Insumos y limpieza';
+  if(k==='mantenimiento') return 'Mantenimiento';
+  if(k==='pruebas') return 'Materiales / pruebas psicológicas';
+  return 'Otro';
+}
+function cambiosDeGastosAFinanzas(){
+  const m = metaDelCentro() || META_POR_DEFECTO;
+  const fijos = (DB.expenses||[]).filter(e => e.recurring !== false && e.category !== 'Pago a profesionales');
+  return (m.gastos||[]).filter(g => g.tipo !== 'personal' && g.incluir !== false && Number(g.monto) > 0).map(g => {
+    const ya = fijos.find(e => claveDeGasto(e.name) === claveDeGasto(g.nombre));
+    const monto = Math.round(Number(g.monto)*100)/100;
+    return {nombre: g.nombre, monto, ya, igual: ya && Number(ya.amount) === monto};
+  });
+}
+function abrirPasarGastosAFinanzas(){
+  const cambios = cambiosDeGastosAFinanzas();
+  const S = fmtMoney;
+  const filas = cambios.map((c, i) => `<tr>
+    <td><input type="checkbox" style="width:auto" id="pgf_${i}" ${c.igual ? '' : 'checked'} ${c.igual ? 'disabled' : ''}></td>
+    <td><b>${esc(c.ya ? c.ya.name : c.nombre)}</b></td>
+    <td>${c.igual ? '<span class="hint">ya está igual</span>'
+        : c.ya ? `${S(c.ya.amount)} → <b>${S(c.monto)}</b>` : `<span class="chip ok">nuevo</span> <b>${S(c.monto)}</b>`}</td></tr>`).join('');
+  const sobran = (DB.expenses||[]).filter(e => e.recurring !== false && e.category !== 'Pago a profesionales'
+    && !cambios.some(c => c.ya && c.ya.id === e.id));
+  document.getElementById('accesoModal').classList.add('open');
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">Usar estos gastos en Finanzas</h2>
+    <p class="hint" style="margin-top:-4px">Así el <b>margen del mes</b> del Resumen y Finanzas restan lo mismo que tu meta.
+      Pasan los gastos <b>del centro</b> (con y sin comprobante). Los <b>personales no pasan</b>: no son gastos del centro.</p>
+    ${cambios.length ? `<div class="tablewrap"><table><tr><th></th><th>Gasto fijo</th><th>En Finanzas</th></tr>${filas}</table></div>`
+      : '<p>No hay gastos del centro marcados en la meta.</p>'}
+    ${sobran.length ? `<p class="hint" style="margin-top:10px">En Finanzas hay además ${sobran.map(e=>`<b>${esc(e.name)}</b> (${S(e.amount)})`).join(', ')},
+      que no está en tu meta. No se toca: si ya no corresponde, elimínalo desde Finanzas.</p>` : ''}
+    <p class="hint">Los meses que ya marcaste como pagados no cambian: esos cuentan lo que de verdad costaron.</p>
+    <button class="btn" onclick="pasarGastosAFinanzas(this)">Guardar en Finanzas</button>`;
+}
+async function pasarGastosAFinanzas(btn){
+  const cambios = cambiosDeGastosAFinanzas();
+  const hoy = todayISO();
+  let tocados = 0;
+  cambios.forEach((c, i) => {
+    const box = document.getElementById('pgf_'+i);
+    if(!box || !box.checked || c.igual) return;
+    if(c.ya){ c.ya.amount = c.monto; }
+    else{
+      DB.expenses.push({id: uid(), name: c.nombre, category: categoriaDeGastoMeta(c.nombre), amount: c.monto,
+        paymentDate: hoy.slice(0,8)+'01', recurring: true, dueDay: 1, pagos: []});
+    }
+    tocados++;
+  });
+  if(!tocados){ showToast('No había nada que cambiar.'); return; }
+  btn.disabled = true;
+  const ok = await setColl('expenses', DB.expenses);
+  if(ok){
+    document.getElementById('accesoModal').classList.remove('open');
+    showToast(`Listo: ${tocados} gasto${tocados===1?'':'s'} fijo${tocados===1?'':'s'} al día en Finanzas.`);
+    DB.expenses = await getColl('expenses', DB.expenses);
+    renderPanel();
+  } else { btn.disabled = false; showToast('No se pudo guardar. Intenta otra vez.', false); }
 }
 function metaAgregarGasto(tipo){
   const m = metaDelCentro(); if(!m) return;
@@ -34970,7 +35231,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-26c · dar acceso a alguien por DNI';
+const PANEL_VERSION = 'v2026-12-26f · comprobante de cada pago';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'
@@ -35000,10 +35261,25 @@ function avisarSiNoEsBaseDeDatos(){
   cont.insertBefore(aviso, cont.firstChild);
 }
 
+/* Mientras se traen los datos la pantalla lo dice. Sin esto, después de
+   «Ingresar» no pasaba nada a la vista y parecía que el botón no andaba. */
+function mostrarCargando(si){
+  let el = document.getElementById('cargandoPanel');
+  if(!si){ if(el) el.remove(); const b=document.querySelector('.loginBtn'); if(b){ b.disabled=false; b.textContent='Ingresar al sistema →'; } return; }
+  if(el) return;
+  el = document.createElement('div');
+  el.id = 'cargandoPanel';
+  el.setAttribute('role','status');
+  el.innerHTML = '<div class="cargandoCaja"><div class="cargandoRueda"></div><b>Cargando tus datos…</b><span>Un momento, ya casi.</span></div>';
+  document.body.appendChild(el);
+}
 async function bootApp(){
+  mostrarCargando(true);
+  try{
   loadBackupMeta();
   avisarSiNoEsBaseDeDatos();
   await loadAll();
+  }finally{ PRECARGA = null; }
   renderTabs();
   document.getElementById('headerLogo').src = logoDeEstePanel();
   document.getElementById('headerTitle').textContent = nombreDeEstePanel();
@@ -35015,6 +35291,7 @@ async function bootApp(){
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('app').style.display = 'block';
   appReady = true; // desde aquí sí contamos los cambios que hace la persona
+  mostrarCargando(false);
   renderBackupIndicator();
   // Ya con la pantalla montada se avisa de los contadores que se cuadraron.
   setTimeout(mostrarAvisoSesiones, 600);
@@ -35088,6 +35365,9 @@ async function attemptLogin(){
   // Antes se comparaba en JavaScript contra la clave en texto plano, que
   // viajaba al navegador y se podía leer desde la consola.
   if(STORAGE_MODE==='api'){
+    const boton = document.querySelector('.loginBtn');
+    if(boton){ if(boton.disabled) return; boton.disabled = true; boton.textContent = 'Entrando…'; }
+    const soltar = ()=>{ if(boton){ boton.disabled = false; boton.textContent = 'Ingresar al sistema →'; } };
     try{
       const r = await fetch(`${API_URL}?accion=login`, {
         method:'POST', credentials:'same-origin',
@@ -35098,6 +35378,7 @@ async function attemptLogin(){
       if(!r.ok || !d.ok){
         errEl.textContent = d.error || 'Usuario o contraseña incorrectos.';
         errEl.style.display = 'block';
+        soltar();
         return;
       }
       errEl.style.display = 'none';
@@ -35106,11 +35387,14 @@ async function attemptLogin(){
       // servidor le rechaza cualquier otra cosa hasta que ponga la suya,
       // así que mostrarle el panel sería mostrarle una pantalla rota.
       if(d.usuario && d.usuario.debeCambiarClave){
+        soltar();
         pedirClavePropia(d.usuario);
         return;
       }
+      if(boton) boton.textContent = 'Cargando tus datos…';
       await entrarComo(d.usuario);
     }catch(e){
+      soltar();
       errEl.textContent = 'No se pudo contactar con el servidor.';
       errEl.style.display = 'block';
     }

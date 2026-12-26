@@ -55,8 +55,25 @@ final class Auth
             'samesite' => 'Lax',
             'secure'   => $porHttps,
         ]);
+        // Un pedido de lectura no cambia la sesión, así que se lee y se
+        // suelta en el acto. PHP guarda la sesión en un archivo con candado:
+        // mientras un pedido la tiene abierta, los demás del mismo usuario
+        // esperan en fila. Al entrar el panel pide ~30 secciones juntas, y en
+        // el hosting eso las ponía una detrás de otra: 15 a 20 segundos.
+        $soloLeer = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+            && !in_array((string) ($_GET['accion'] ?? ''), ['login', 'logout'], true);
+        if ($soloLeer) {
+            if (self::$sesionLeida) {
+                return;
+            }
+            session_start(['read_and_close' => true]);
+            self::$sesionLeida = true;
+            return;
+        }
         session_start();
     }
+
+    private static bool $sesionLeida = false;
 
     /** @return array{ok:bool, error?:string, usuario?:array} */
     public static function login(string $usuario, string $clave): array
