@@ -16947,7 +16947,26 @@ function genteDelCentro(){
     telefono: pt.phone||'', correo: pt.email||'',
     papel: 'Practicante', rolSugerido: 'practicante', coleccion: 'practicantes',
   }));
+  // Personal del centro con cuenta pero sin ficha de profesional ni de
+  // practicante: recepción, caja, administración.
+  personalDelCentro().forEach(p=>{ if(!out.some(o=>o.id===p.id)) out.push({
+    id: p.id, nombre: p.name, dni: p.dni, telefono: p.phone, correo: p.email,
+    papel: 'Personal del centro', rolSugerido: 'recepcion', coleccion: 'personal',
+  }); });
   return out.sort((a,b)=>a.papel.localeCompare(b.papel) || a.nombre.localeCompare(b.nombre));
+}
+
+/* Dónde está la ficha de alguien con cuenta: profesionales, practicantes
+   o el personal del centro (que no tiene colección propia en el panel). */
+function fichasDe(coleccion){ return coleccion==='personal' ? personalDelCentro() : (DB[coleccion]||[]); }
+
+/* Las cuentas ligadas a una ficha que no es de profesional ni de practicante. */
+function personalDelCentro(){
+  const fichas = new Set([...(DB.professionals||[]), ...(DB.practicantes||[])].map(x=>x.id));
+  return (DB.usuarios||[]).filter(u=>u.personaId && !fichas.has(u.personaId)).map(u=>({
+    id: u.personaId, name: u.persona || u.nombre || u.usuario,
+    dni: u.personaDni || '', phone: u.personaTelefono || '', email: u.email || '',
+  }));
 }
 
 function estadoDeCuenta(u){
@@ -17286,7 +17305,8 @@ function viewAccesos(){
   }).join('');
 
   return `
-    <div class="sectiontitle"><h2>Accesos al sistema</h2></div>
+    <div class="sectiontitle"><h2>Accesos al sistema</h2>
+      <div><button class="btn" onclick="abrirDarAcceso()">➕ Dar acceso a alguien</button></div></div>
 
     <div class="kpi-grid">
       <div class="kpi ${conCuenta? 'ok':'warn'}"><div class="num">${conCuenta}</div>
@@ -17340,12 +17360,145 @@ function viewAccesos(){
     </div>`;
 }
 
+/* ============ DAR ACCESO A ALGUIEN, DESDE UN SOLO BOTÓN ============
+   Antes el acceso solo se daba desde la fila de cada profesional o
+   practicante, y quien no tenía ficha —la recepcionista, la de caja— no
+   tenía por dónde entrar. Aquí se escribe el DNI o el nombre: si la
+   persona ya está en el centro se la elige; si no, el DNI trae su nombre
+   (primero de la base propia, después de RENIEC) y se le crea la cuenta.
+   Una psicóloga o un practicante nuevos van primero a su ficha, porque
+   de ella salen su horario y lo que se le paga.                        */
+function abrirDarAcceso(){
+  document.getElementById('accesoModal').classList.add('open');
+  document.getElementById('accesoContent').innerHTML = `
+    <h2 style="margin-top:0">Dar acceso a alguien</h2>
+    <p class="hint" style="margin-top:-4px">Escribe su <b>DNI</b> o su <b>nombre</b>. Si ya está en el
+      centro aparece abajo; si es nueva, con el DNI se buscan sus datos solos.</p>
+    <div class="field"><label>DNI o nombre</label>
+      <input id="da_q" autocomplete="off" placeholder="Ej: 46894895 o Carmen" oninput="pintarDarAcceso()"></div>
+    <div id="da_res"></div>`;
+  setTimeout(()=>{ const q=document.getElementById('da_q'); if(q) q.focus(); }, 50);
+  cargarRolesSiFaltan();
+}
+
+function pintarDarAcceso(){
+  const caja = document.getElementById('da_res'); if(!caja) return;
+  const q = (document.getElementById('da_q').value||'').trim();
+  if(q.length < 2){ caja.innerHTML=''; return; }
+  const dniQ = q.replace(/\D/g,'');
+  const norm = s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const hall = genteDelCentro().filter(g => (dniQ.length>=3 && String(g.dni||'').includes(dniQ))
+    || (!/^\d+$/.test(q) && norm(g.nombre).includes(norm(q)))).slice(0,8);
+  let html = '';
+  if(hall.length){
+    html += `<div class="tablewrap"><table>${hall.map(g=>{
+      const u = accesoDe(g.id); const e = estadoDeCuenta(u);
+      const dni = String(g.dni||'').replace(/\D/g,'');
+      return `<tr><td><b>${esc(g.nombre)}</b><span class="sub">${esc(g.papel)}${dni?' · DNI '+esc(dni):' · sin DNI'}</span></td>
+        <td><span class="chip ${e.clase}">${e.texto}</span></td>
+        <td style="white-space:nowrap">${u
+          ? `<button class="btn small secondary" onclick="verAcceso('${g.id}','${g.coleccion}')">Administrar</button>`
+          : dni.length===8
+            ? `<button class="btn small" onclick="verAcceso('${g.id}','${g.coleccion}')">🔑 Darle acceso</button>`
+            : `<button class="btn small secondary" onclick="document.getElementById('accesoModal').classList.remove('open');goEditPerson('${g.coleccion==='professionals'?'profesionales':'practicantes'}','${g.coleccion==='professionals'?'editProf':'editPract'}','${g.id}')">Anotar su DNI</button>`}</td></tr>`;
+    }).join('')}</table></div>`;
+  }
+  if(dniQ.length === 8 && /^\d+$/.test(q) && !hall.some(g=>String(g.dni||'').replace(/\D/g,'')===dniQ)){
+    html += formPersonaNuevaDeAcceso(dniQ);
+  } else if(!hall.length){
+    html += `<p class="hint">No hay nadie del equipo con ese nombre. Escribe su <b>DNI</b> (8 dígitos)
+      para buscar sus datos y darle acceso.</p>`;
+  }
+  caja.innerHTML = html;
+}
+
+function formPersonaNuevaDeAcceso(dni){
+  const perfiles = (rolesDelSistema||[]).filter(r=>!['profesional','practicante'].includes(r.clave));
+  return `<div class="card" style="margin-top:10px">
+    <h3 style="margin-top:0">Persona nueva · DNI ${esc(dni)}</h3>
+    <div class="field"><label>Nombre completo</label>
+      <div style="display:flex;gap:6px"><input id="da_nombre" style="flex:1" placeholder="Toca Buscar para traerlo con su DNI">
+      <button class="btn small secondary" onclick="document.getElementById('da_dni').value='${dni}';buscarPorDNI('da_dni','da_nombre',this,{phone:'da_tel',email:'da_mail'})">🔍 Buscar</button></div>
+      <input type="hidden" id="da_dni" value="${esc(dni)}"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:160px"><label>Celular</label><input id="da_tel" inputmode="tel" placeholder="Para mandarle su acceso"></div>
+      <div class="field" style="flex:1;min-width:160px"><label>Correo (opcional)</label><input id="da_mail" type="email"></div>
+    </div>
+    <div class="field"><label>¿Qué va a hacer en el centro?</label>
+      <label style="display:block;font-weight:normal"><input type="radio" name="da_que" value="profesional" onchange="pintarQueHaraAcceso()"> Atender pacientes (psicóloga, terapeuta)</label>
+      <label style="display:block;font-weight:normal"><input type="radio" name="da_que" value="practicante" onchange="pintarQueHaraAcceso()"> Practicante</label>
+      <label style="display:block;font-weight:normal"><input type="radio" name="da_que" value="personal" onchange="pintarQueHaraAcceso()" checked> Personal del centro (recepción, caja, administración)</label></div>
+    <div id="da_que_caja">${cajaPersonalDeAcceso(perfiles)}</div>
+    <div id="ac_resultado"></div>
+  </div>`;
+}
+
+function cajaPersonalDeAcceso(perfiles){
+  if(!perfiles.length) return `<p class="hint">Cargando perfiles…</p>`;
+  return `<div class="field"><label>Perfil</label><select id="da_rol">${perfiles.map(r=>
+      `<option value="${esc(r.clave)}" ${r.clave==='recepcion'?'selected':''}>${esc(r.nombre||r.clave)}</option>`).join('')}</select>
+    <span class="hint">Después, en «Administrar», le puedes sumar otros perfiles o ajustar permisos.</span></div>
+    <button class="btn" onclick="crearAccesoPersonaNueva(this)">🔑 Crear su cuenta</button>`;
+}
+
+function pintarQueHaraAcceso(){
+  const v = (document.querySelector('input[name="da_que"]:checked')||{}).value;
+  const caja = document.getElementById('da_que_caja'); if(!caja) return;
+  if(v === 'personal'){
+    caja.innerHTML = cajaPersonalDeAcceso((rolesDelSistema||[]).filter(r=>!['profesional','practicante'].includes(r.clave)));
+    return;
+  }
+  const esProf = v === 'profesional';
+  caja.innerHTML = `<p class="hint">${esProf
+      ? 'A una psicóloga primero se le hace su <b>ficha de profesional</b>: de ahí salen sus días de atención y lo que se le paga. Al guardarla, la cuenta se crea con la 🔑 de su fila.'
+      : 'Al practicante primero se le hace su <b>ficha</b>: ahí van su universidad, sus fechas y sus días. Al guardarla, la cuenta se crea con la 🔑 de su fila.'}</p>
+    <button class="btn" onclick="registrarFichaDesdeAcceso('${esProf?'prof':'pract'}')">Registrar su ficha con estos datos</button>`;
+}
+
+function registrarFichaDesdeAcceso(cual){
+  const val = id => ((document.getElementById(id)||{}).value||'').trim();
+  const datos = {dni: val('da_dni'), nombre: val('da_nombre'), tel: val('da_tel'), mail: val('da_mail')};
+  document.getElementById('accesoModal').classList.remove('open');
+  goTab(cual==='prof' ? 'profesionales' : 'practicantes');
+  setTimeout(()=>{
+    const form = cual==='prof' ? 'profForm' : 'practForm';
+    const p = cual==='prof' ? 'prf_' : 'ptf_';
+    const f = document.getElementById(form);
+    if(f && !f.classList.contains('open')) toggleForm(form);
+    const pon = (id,v)=>{ const el=document.getElementById(p+id); if(el && v) el.value=v; };
+    pon('dni', datos.dni); pon('name', datos.nombre); pon('phone', datos.tel); pon('email', datos.mail);
+    if(f) f.scrollIntoView({behavior:'smooth', block:'start'});
+  }, 80);
+}
+
+async function crearAccesoPersonaNueva(btn){
+  const val = id => ((document.getElementById(id)||{}).value||'').trim();
+  const datos = {dni: val('da_dni'), nombre: val('da_nombre'), telefono: val('da_tel'), email: val('da_mail'), rol: val('da_rol')};
+  const caja = document.getElementById('ac_resultado');
+  if(!datos.nombre){ caja.innerHTML = `<p class="hint alert">Falta su nombre: tócale «🔍 Buscar» o escríbelo.</p>`; return; }
+  btn.disabled = true; caja.innerHTML = `<p class="hint">Creando…</p>`;
+  try{
+    const r = await fetch(`${API_URL}?accion=acceso_persona_nueva`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      credentials:'same-origin', body: JSON.stringify(datos)
+    });
+    const j = await r.json();
+    if(!j.ok){ caja.innerHTML = `<p class="hint alert">${esc(j.error||'No se pudo crear.')}</p>`; btn.disabled=false; return; }
+    DB.usuarios = await getColl('usuarios', []);
+    caja.innerHTML = cajaCredenciales({...j, rol: datos.rol},
+      {name: j.nombre || datos.nombre, phone: datos.telefono, email: datos.email});
+    btn.style.display = 'none';
+    if(currentTab==='accesos') renderPanel();
+  }catch(e){
+    caja.innerHTML = `<p class="hint alert">No se pudo conectar con el servidor.</p>`; btn.disabled=false;
+  }
+}
 /* Volver a mandarle las credenciales.
    La clave no se puede releer —está guardada con hash, que es lo
    correcto—, así que "reenviar" es necesariamente "volver a ponerle su
    DNI y avisarle". Se dice así, sin disfrazarlo. */
 async function reenviarCredenciales(personaId, coleccion){
-  const persona = (DB[coleccion]||[]).find(p=>p.id===personaId);
+  const persona = fichasDe(coleccion).find(p=>p.id===personaId);
   const u = accesoDe(personaId);
   if(!persona || !u) return;
   const dni = String(persona.dni||'').replace(/\D/g,'');
@@ -17730,7 +17883,7 @@ async function verAcceso(personaId, coleccion){
   }
   DB.usuarios = cuentas;
 
-  const persona = (DB[coleccion]||[]).find(p => p.id === personaId);
+  const persona = (coleccion==='personal' ? personalDelCentro() : (DB[coleccion]||[])).find(p => p.id === personaId);
   if(!persona){ caja.innerHTML = `<p class="hint alert">No encuentro a esa persona.</p>`; return; }
   if(STORAGE_MODE === 'api' && puedo('usuarios.editar')){
     try{ const j = await (await fetch(`${API_URL}?accion=actividad_usuarios`, {credentials:'same-origin'})).json();
@@ -17953,7 +18106,7 @@ async function crearAcceso(personaId, coleccion){
     const j = await r.json();
     if(!j.ok){ caja.innerHTML = `<p class="hint alert">${esc(j.error||'No se pudo crear.')}</p>`; return; }
     DB.usuarios = await getColl('usuarios', []);
-    const persona = (DB[coleccion]||[]).find(p=>p.id===personaId) || {};
+    const persona = fichasDe(coleccion).find(p=>p.id===personaId) || {};
     caja.innerHTML = cajaCredenciales({...j, rol}, persona);
     renderPanel();
   }catch(e){
@@ -18047,7 +18200,7 @@ async function enviarAccesoDesdeFila(personaId, coleccion){
 /* La ventana de envío: el texto se puede retocar antes de mandarlo. Sin
    celular en la ficha no se esconde el botón: pide el número y lo abre. */
 function abrirEnvioDeAcceso(personaId, coleccion){
-  const persona = (DB[coleccion]||[]).find(p => p.id === personaId) || {};
+  const persona = fichasDe(coleccion).find(p=>p.id===personaId) || {};
   const u = accesoDe(personaId); if(!u) return;
   const dni = String(persona.dni||'').replace(/\D/g,'');
   const nombre = persona.name || (coleccion==='professionals' ? professionalDisplayName(persona) : '') || u.nombre || '';
@@ -18068,7 +18221,7 @@ function abrirEnvioDeAcceso(personaId, coleccion){
 }
 
 function enviarAccesoPorWhatsApp(personaId, coleccion){
-  const persona = (DB[coleccion]||[]).find(p => p.id === personaId) || {};
+  const persona = fichasDe(coleccion).find(p=>p.id===personaId) || {};
   const texto = (document.getElementById('ac_mensaje')||{}).value || '';
   let tel = persona.phone;
   if(!waLink(tel, 'x')){
@@ -18114,7 +18267,7 @@ async function cambiarEstadoAcceso(id, activar, personaId, coleccion){
    sistema le exige cambiarla otra vez al entrar. Así la clave que Luis
    conoce solo sirve para una entrada, la de recuperar la cuenta. */
 async function reiniciarClaveAcceso(id, usuario, personaId, coleccion){
-  const persona = (DB[coleccion]||[]).find(p=>p.id===personaId) || {};
+  const persona = fichasDe(coleccion).find(p=>p.id===personaId) || {};
   const dni = String(persona.dni||'').replace(/\D/g,'');
   if(dni.length !== 8){ alert('No tiene DNI en su ficha: no hay con qué reiniciarle la clave.'); return; }
   if(!confirm(`Volver a ponerle su DNI (${dni}) como clave de «${usuario}».\n\n`
@@ -34817,7 +34970,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-26b · meta del mes y misión diaria';
+const PANEL_VERSION = 'v2026-12-26c · dar acceso a alguien por DNI';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

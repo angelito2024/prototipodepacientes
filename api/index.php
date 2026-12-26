@@ -204,6 +204,26 @@ try {
             }
             Http::ok($r);
 
+        /* Acceso para alguien que no tiene ficha de profesional ni de
+           practicante (recepción, caja, administración): se busca o se
+           crea su ficha por DNI y se le da la cuenta. */
+        case 'acceso_persona_nueva':
+            if (Http::metodo() !== 'POST') {
+                Http::error('Método no permitido.', 405);
+            }
+            Auth::exigir();
+            if (!Auth::puede('usuarios.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(),
+                    ['accion' => 'acceso_persona_nueva'], 'usuarios');
+                Http::error('Solo un administrador puede dar acceso al sistema.', 403);
+            }
+            try {
+                $r = \Centro\Repos\Usuarios::accesoPersonaNueva(Http::cuerpo());
+            } catch (RuntimeException $e) {
+                Http::error($e->getMessage(), 400);
+            }
+            Http::ok($r);
+
         /* Cuántas veces entró cada persona y qué hizo. Es de quien
            administra el equipo: saber cuándo entró alguien y qué historias
            abrió es información sobre esa persona, no del centro. */

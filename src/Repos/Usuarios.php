@@ -40,8 +40,8 @@ final class Usuarios extends Repositorio
         // de ninguna ficha, y la columna sale vacía en vez de reventar.
         $conFichas = Database::hayTabla('personas');
         $persona = $conFichas
-            ? 'per.uid AS persona_uid, per.nombre_completo AS persona,'
-            : 'NULL AS persona_uid, NULL AS persona,';
+            ? 'per.uid AS persona_uid, per.nombre_completo AS persona, per.telefono AS persona_tel, per.documento AS persona_doc,'
+            : 'NULL AS persona_uid, NULL AS persona, NULL AS persona_tel, NULL AS persona_doc,';
         $joinPersona = $conFichas
             ? 'LEFT JOIN personas per     ON per.id = u.persona_id'
             : '';
@@ -79,6 +79,8 @@ final class Usuarios extends Repositorio
                 // de ser una recomendación que nadie comprueba.
                 'personaId' => $f['persona_uid'],
                 'persona'   => (string) ($f['persona'] ?? ''),
+                'personaTelefono' => (string) ($f['persona_tel'] ?? ''),
+                'personaDni'      => (string) ($f['persona_doc'] ?? ''),
                 'debeCambiarClave' => (int) $f['debe_cambiar_clave'] === 1,
                 'claveCambiadaEn'  => $f['clave_cambiada_en'],
                 // Ajustes hechos a ella sobre lo que trae su perfil (db/41).
@@ -360,6 +362,53 @@ final class Usuarios extends Repositorio
         ];
     }
 
+    /**
+     * Acceso para alguien del centro que no es profesional ni practicante:
+     * recepción, caja, administración. Se busca su ficha por DNI —puede
+     * existir ya, por ejemplo como apoderado— y si no hay, se crea una
+     * ficha mínima con lo que se sabe. La cuenta sigue la regla de todas:
+     * usuario y clave son su DNI, y al entrar la tiene que cambiar.
+     */
+    public static function accesoPersonaNueva(array $d): array
+    {
+        $dni = preg_replace('/\D/', '', (string) ($d['dni'] ?? '')) ?? '';
+        $nombre = trim(preg_replace('/\s+/', ' ', (string) ($d['nombre'] ?? '')) ?? '');
+        $tel = trim((string) ($d['telefono'] ?? ''));
+        $mail = trim((string) ($d['email'] ?? ''));
+        $rol = (string) ($d['rol'] ?? '');
+        if (strlen($dni) !== 8) {
+            throw new RuntimeException('El DNI tiene que tener 8 dígitos: es su usuario y su primera clave.');
+        }
+        if ($nombre === '') {
+            throw new RuntimeException('Escribe su nombre completo (o búscalo con su DNI).');
+        }
+        if ($mail !== '' && !filter_var($mail, FILTER_VALIDATE_EMAIL)) {
+            throw new RuntimeException('Ese correo no parece válido.');
+        }
+        $uid = Database::valor(
+            'SELECT uid FROM personas WHERE documento = ? AND eliminado_en IS NULL ORDER BY id LIMIT 1',
+            [$dni]
+        );
+        if ($uid === null) {
+            $uid = \Centro\Repositorio::nuevoUid();
+            Database::query(
+                "INSERT INTO personas (uid, tipo_documento, documento, nombres, telefono, email)
+                 VALUES (?, 'DNI', ?, ?, ?, ?)",
+                [$uid, $dni, $nombre, $tel !== '' ? $tel : null, $mail !== '' ? $mail : null]
+            );
+        } else {
+            // Ya estaba: solo se completa lo que le faltaba, nunca se pisa.
+            Database::query(
+                'UPDATE personas SET telefono = COALESCE(NULLIF(telefono, \'\'), ?),
+                                     email    = COALESCE(NULLIF(email, \'\'), ?)
+                  WHERE uid = ?',
+                [$tel !== '' ? $tel : null, $mail !== '' ? $mail : null, $uid]
+            );
+        }
+        $r = self::crearAcceso((string) $uid, $rol);
+        $r['personaId'] = (string) $uid;
+        return $r;
+    }
     /**
      * Un nombre de usuario a partir del nombre de la persona:
      * «Rosa Díaz Quispe» -> «rosa.diaz». Si ya está tomado, prueba
