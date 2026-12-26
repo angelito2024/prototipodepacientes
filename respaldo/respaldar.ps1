@@ -341,3 +341,125 @@ if ($LASTEXITCODE -eq 0 -and $existe) {
         ForEach-Object { Remove-Item $_.FullName -Force }
     GuardarEstado
 }
+
+# =====================================================================
+#  La base de la WEB (citas.psicologiamagusa.com)
+#
+#  Desde que las psicólogas trabajan en la web, lo que escriben allá no
+#  estaba en ninguna copia: lo de arriba respalda la base de ESTA
+#  computadora. El hosting no deja correr mysqldump ni entrar por SSH,
+#  así que la web arma su propia copia (api/respaldo_web.php) y esta PC
+#  la baja, comprueba que llegó entera, la guarda 30 días y sube una
+#  cifrada a OneDrive, igual que la local. Al final le avisa a la web
+#  cuándo salió, que es lo que pinta el botón de copias del panel de allá.
+#
+#  La llave es respaldo\clave_web.txt: fuera de git, y en la web solo
+#  está su hash. Sin ese archivo esta parte no corre.
+# =====================================================================
+
+$claveWebRuta = Join-Path $PSScriptRoot 'clave_web.txt'
+$urlWeb = 'https://citas.psicologiamagusa.com/api/respaldo_web.php'
+$urlPropia = Join-Path $PSScriptRoot 'web_url.txt'   # solo para pruebas
+if (Test-Path $urlPropia) { $urlWeb = (Get-Content $urlPropia -Raw).Trim() }
+if (Test-Path $claveWebRuta) {
+    $claveWeb = (Get-Content $claveWebRuta -Raw -Encoding UTF8).Trim()
+    $cab = @{ 'X-Respaldo-Clave' = $claveWeb }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $archivoW = Join-Path $destino "web_$sello.sql.gz"
+    $informe = [ordered]@{ cuando = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mb = 0; cuantas = 0; fuera = $false; adjuntos = 0; adjuntosMb = 0; problema = '' }
+    try {
+        Write-Host "Bajando la base de la web ..."
+        Invoke-WebRequest -Uri "$($urlWeb)?accion=base" -Headers $cab -OutFile $archivoW -UseBasicParsing -TimeoutSec 600
+
+        # Llegó entera solo si termina con la línea «Fin del respaldo»: un
+        # corte a mitad de camino deja un archivo que parece bueno y no sirve.
+        $fs = [System.IO.File]::OpenRead($archivoW)
+        $gzs = New-Object System.IO.Compression.GZipStream($fs, [System.IO.Compression.CompressionMode]::Decompress)
+        $lector = New-Object System.IO.StreamReader($gzs, [System.Text.Encoding]::UTF8)
+        $ultimaLinea = ''
+        while (-not $lector.EndOfStream) { $l = $lector.ReadLine(); if ($l) { $ultimaLinea = $l } }
+        $lector.Close()
+        if ($ultimaLinea -notlike '-- Fin del respaldo*') {
+            Remove-Item $archivoW -Force
+            throw "la copia de la web llegó incompleta"
+        }
+        $mbW = [math]::Round((Get-Item $archivoW).Length / 1MB, 2)
+        $informe.mb = $mbW
+        Anotar "OK  web_$sello.sql.gz  ($mbW MB, $($ultimaLinea.Substring(3)))"
+        Write-Host "Listo: base de la web ($mbW MB)" -ForegroundColor Green
+
+        Get-ChildItem -Path $destino -Filter 'web_*.sql.gz' |
+            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$diasQueGuarda) } |
+            ForEach-Object { Remove-Item $_.FullName -Force }
+        $informe.cuantas = (Get-ChildItem -Path $destino -Filter 'web_*.sql.gz').Count
+
+        if ($null -ne $clave) {
+            if (-not (Test-Path $nube)) { New-Item -ItemType Directory -Path $nube -Force | Out-Null }
+            Protect-Archivo -Origen $archivoW -Destino (Join-Path $nube "web_$sello.sql.gz.cifrado") -Clave $clave
+            Get-ChildItem -Path $nube -Filter 'web_*.sql.gz.cifrado' |
+                Sort-Object LastWriteTime -Descending | Select-Object -Skip 14 |
+                ForEach-Object { Remove-Item $_.FullName -Force }
+            $informe.fuera = $true
+            Anotar "OK  base de la web cifrada en OneDrive"
+            Write-Host "Base de la web cifrada en OneDrive" -ForegroundColor Green
+        } else {
+            $informe.problema = 'La copia de la web se bajo, pero no salio cifrada a OneDrive: falta respaldo\clave.txt.'
+        }
+
+        # Los adjuntos de la web (dibujos, protocolos, documentos firmados):
+        # se bajan solo los nuevos o cambiados a una carpeta espejo, y si
+        # llegó algo nuevo se sube un zip cifrado.
+        try {
+            $espejo = Join-Path $destino 'web_adjuntos'
+            if (-not (Test-Path $espejo)) { New-Item -ItemType Directory -Path $espejo | Out-Null }
+            $lista = (Invoke-RestMethod -Uri "$($urlWeb)?accion=adjuntos" -Headers $cab -UseBasicParsing -TimeoutSec 120).archivos
+            $nuevos = 0; $bytes = 0
+            foreach ($a in $lista) {
+                $bytes += [int64]$a.bytes
+                $local = Join-Path $espejo ($a.ruta -replace '/', '\')
+                if ((Test-Path $local) -and ((Get-Item $local).Length -eq [int64]$a.bytes)) { continue }
+                $dir = Split-Path $local
+                if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+                Invoke-WebRequest -Uri ("$($urlWeb)?accion=adjunto&ruta=" + [uri]::EscapeDataString($a.ruta)) -Headers $cab -OutFile $local -UseBasicParsing -TimeoutSec 600
+                $nuevos++
+            }
+            $informe.adjuntos = @($lista).Count
+            $informe.adjuntosMb = [math]::Round($bytes / 1MB, 2)
+            Anotar "OK  adjuntos de la web: $(@($lista).Count) archivos, $nuevos nuevos"
+            $hayZip = Get-ChildItem -Path $nube -Filter 'web_adjuntos_*.zip.cifrado' -ErrorAction SilentlyContinue
+            if (@($lista).Count -gt 0 -and $null -ne $clave -and ($nuevos -gt 0 -or -not $hayZip)) {
+                $zipW = Join-Path $destino "web_adjuntos_$sello.zip"
+                Compress-Archive -Path (Join-Path $espejo '*') -DestinationPath $zipW -Force
+                Protect-Archivo -Origen $zipW -Destino (Join-Path $nube "web_adjuntos_$sello.zip.cifrado") -Clave $clave
+                Remove-Item $zipW -Force
+                Get-ChildItem -Path $nube -Filter 'web_adjuntos_*.zip.cifrado' |
+                    Sort-Object LastWriteTime -Descending | Select-Object -Skip 14 |
+                    ForEach-Object { Remove-Item $_.FullName -Force }
+                Anotar "OK  adjuntos de la web cifrados en OneDrive"
+            }
+        } catch {
+            $informe.problema = 'La base de la web se respaldo, pero sus adjuntos no.'
+            Anotar "ERROR adjuntos de la web: $($_.Exception.Message)"
+        }
+    } catch {
+        $informe.problema = 'No se pudo bajar la copia de la web: ' + $_.Exception.Message
+        Anotar "ERROR al respaldar la web: $($_.Exception.Message)"
+        Write-Host "ERROR: no se pudo bajar la copia de la web." -ForegroundColor Red
+        Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+    }
+    $estado.web = $informe
+    GuardarEstado
+    # Se le avisa a la web solo si hubo copia: un aviso de «salió» que no
+    # salió es justo la mentira que este botón tiene que evitar.
+    if ($informe.mb -gt 0) {
+        try {
+            $cuerpo = [System.Text.Encoding]::UTF8.GetBytes(($informe | ConvertTo-Json))
+            Invoke-RestMethod -Uri "$($urlWeb)?accion=informar" -Method Post -Headers $cab `
+                -ContentType 'application/json; charset=utf-8' -Body $cuerpo -UseBasicParsing -TimeoutSec 60 | Out-Null
+        } catch {
+            Anotar "AVISO: la copia de la web salio, pero no se pudo avisar a la web: $($_.Exception.Message)"
+        }
+    }
+} else {
+    Anotar "AVISO: falta respaldo\clave_web.txt, no se respaldo la base de la web"
+}

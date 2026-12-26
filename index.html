@@ -1601,11 +1601,12 @@ function horaCorta(d){
 
 /* El conteo de lo que falta se vuelve a pedir al actualizar: si no,
    el aviso seguiría mostrando el número de cuando se abrió el panel. */
-async function refrescarTodo(btn){
+async function refrescarTodo(btn, silencioso){
   if(modoVistaPrevia) salirDeVistaPrevia();
-  pendientesDeHistoria = null; restosDeBaja = null;
-  const b = btn || document.getElementById('refreshBtn');
-  const txt = document.getElementById('refreshBtnText');
+  const scrollAntes = silencioso ? [window.scrollY, (document.getElementById('panel')||{}).scrollTop||0] : null;
+  pendientesDeHistoria = null; restosDeBaja = null; actividadDeCuentas = null; if(!metaCargando) DB.metaDelCentro = undefined;
+  const b = silencioso ? null : (btn || document.getElementById('refreshBtn'));
+  const txt = silencioso ? null : document.getElementById('refreshBtnText');
   const antes = txt ? txt.textContent : '';
   if(b){ b.disabled = true; b.classList.add('girando'); }
   if(txt) txt.textContent = 'Actualizando…';
@@ -1618,11 +1619,14 @@ async function refrescarTodo(btn){
     if(tabsDeEstePanel().some(t => t.id === pestana)) currentTab = pestana;
     renderTabs();
     renderPanel();
+    if(scrollAntes){ window.scrollTo(0, scrollAntes[0]); const pn = document.getElementById('panel'); if(pn) pn.scrollTop = scrollAntes[1]; }
     marcarUltimaCarga();
     const fallaron = [...FALLOS_DE_CARGA.keys()];
     const vencida = [...FALLOS_DE_CARGA.values()].some(esSesionVencida);
     if(vencida){
       volverAEntrar('Tu sesión se venció. Vuelve a entrar para seguir trabajando.');
+    }else if(silencioso){
+      // Al día sin avisar: un cartel cada tres minutos sería ruido.
     }else if(fallaron.length){
       showToast('Se actualizó, pero ' + fallaron.length
               + ' sección(es) no se pudieron leer. Revisa que Laragon esté encendido.');
@@ -1630,10 +1634,10 @@ async function refrescarTodo(btn){
       showToast('Datos actualizados · ' + horaCorta(ultimaCarga));
     }
     // Los datos ya están al día; el programa puede no estarlo.
-    comprobarVersionDelPrograma();
+    if(!silencioso) comprobarVersionDelPrograma();
   }catch(e){
     console.error('No se pudo actualizar', e);
-    showToast('No se pudo actualizar. Revisa que Laragon esté encendido.');
+    if(!silencioso) showToast('No se pudo actualizar. Revisa que Laragon esté encendido.');
   }finally{
     if(b){ b.disabled = false; b.classList.remove('girando'); }
     if(txt) txt.textContent = antes || 'Actualizar';
@@ -1647,7 +1651,7 @@ async function refrescarTodo(btn){
    pantalla que todavía no lo tenía. El servidor dice qué versión hay en
    el disco y, si no es la misma, acá se ofrece recargar. */
 async function comprobarVersionDelPrograma(){
-  if(STORAGE_MODE!=='api') return;
+  if(STORAGE_MODE!=='api') return false;
   try{
     const r = await fetch(`${API_URL}?accion=salud`, {credentials:'same-origin'});
     const d = await r.json();
@@ -1661,22 +1665,75 @@ async function comprobarVersionDelPrograma(){
     const modificado = d && d.panel && d.panel.modificado ? Date.parse(d.panel.modificado) : NaN;
     const masNuevoEnDisco = !isNaN(modificado) && modificado > performance.timeOrigin + 5000;
     const otraVersion = enDisco && enDisco !== PANEL_VERSION;
-    if(!otraVersion && !masNuevoEnDisco) return;
-    if(confirm('Hay una versión más nueva del panel.\n\n'
-      + (otraVersion
-          ? 'Esta ventana: ' + PANEL_VERSION + '\nEn el servidor: ' + enDisco + '\n\n'
-          : 'La pantalla se mejoró después de que abriste esta ventana.\n\n')
-      + 'El botón Actualizar trae los datos, pero los cambios de la pantalla '
-      + '(botones nuevos, arreglos) solo llegan recargando.\n\n'
-      + '¿Recargar ahora? No se pierde nada de lo guardado.')){
-      recargarPrograma();
-    }
+    if(!otraVersion && !masNuevoEnDisco) return false;
+    // Ya no se pregunta: los cambios de la pantalla llegan solos. Si la
+    // persona está a media tarea se espera a que termine (mantenerAlDia).
+    if(personaOcupada()){ versionNuevaEsperando = true; return true; }
+    recargarConVersionNueva();
+    return true;
   }catch(e){ /* si no se puede preguntar, no se molesta a nadie */ }
+  return false;
 }
 
 /* Traer de nuevo el archivo de la pantalla. Va aparte para poder
    comprobarlo sin recargar la sonda, que no se puede. */
 function recargarPrograma(){ location.reload(); }
+
+/* El panel se mantiene al día solo, y se recarga solo cuando hay una
+   versión nueva. Luis lo pidió el 22/12/2026: la psicóloga no tiene por
+   qué saber que existe un botón «Actualizar», ni que los botones nuevos
+   llegan recargando. Lo único que no se puede hacer es pisarle lo que
+   está escribiendo: refrescar redibuja la pantalla y se lleva un
+   formulario a medias. Por eso todo espera a que la persona esté libre
+   — sin ventana abierta, sin formulario desplegado, sin el cursor en un
+   campo, sin nada tecleado desde que se dibujó, fuera de la historia
+   clínica y sin guardados en camino — y si no lo está, vuelve a probar
+   al minuto siguiente. Recargar no cierra la sesión: la cookie sigue,
+   así que vuelve a entrar sola y ya con la versión nueva. */
+let tocadoDesdeQueSePinto = false;
+document.addEventListener('input', () => { tocadoDesdeQueSePinto = true; }, true);
+const MINUTOS_ENTRE_ACTUALIZACIONES = 3;
+let versionNuevaEsperando = false;
+
+function personaOcupada(){
+  if(document.hidden) return true;
+  // En la pantalla de entrar no hay nada que poner al día todavía.
+  const app = document.getElementById('app');
+  if(!app || app.style.display === 'none') return true;
+  if(document.querySelector('.modalOverlay.open, #panel .formpanel.open')) return true;
+  const a = document.activeElement;
+  if(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  if(a && a.isContentEditable) return true;
+  if(tocadoDesdeQueSePinto) return true;
+  if(currentTab === 'historia') return true;
+  if(modoVistaPrevia) return true;
+  if(Object.keys(pendingSaves).length) return true;
+  return false;
+}
+
+function recargarConVersionNueva(){
+  try{ sessionStorage.setItem('centroPsicologico_seActualizo', PANEL_VERSION); }catch(e){}
+  recargarPrograma();
+}
+
+async function mantenerAlDia(){
+  if(STORAGE_MODE !== 'api' || !document.getElementById('panel')) return;
+  if(personaOcupada()) return;
+  if(versionNuevaEsperando){ recargarConVersionNueva(); return; }
+  if(await comprobarVersionDelPrograma()) return;
+  if(!ultimaCarga || Date.now() - ultimaCarga.getTime() >= MINUTOS_ENTRE_ACTUALIZACIONES * 60000){
+    if(personaOcupada()) return;
+    await refrescarTodo(null, true);
+  }
+}
+setInterval(mantenerAlDia, 60000);
+window.addEventListener('focus', () => setTimeout(mantenerAlDia, 1500));
+document.addEventListener('visibilitychange', () => { if(!document.hidden) setTimeout(mantenerAlDia, 1500); });
+(function avisarQueSeActualizo(){
+  let antes = null;
+  try{ antes = sessionStorage.getItem('centroPsicologico_seActualizo'); sessionStorage.removeItem('centroPsicologico_seActualizo'); }catch(e){}
+  if(antes && antes !== PANEL_VERSION) setTimeout(() => showToast('El panel se actualizó con las mejoras nuevas'), 2500);
+})();
 
 async function recargarSeccion(clave){
   const antes = FALLOS_DE_CARGA.get(clave);
@@ -1948,7 +2005,10 @@ function pintarEstadoDeCopias(btn, txt){
   if(!e || !e.local){
     btn.classList.add('alert');
     txt.textContent = 'Sin copias de la base';
-    btn.title = 'No encuentro ninguna copia de la base. Corre respaldo\\respaldar.ps1 '
+    btn.title = e && e.web
+      ? 'La copia de esta base la baja cada noche la computadora del centro (respaldo\\respaldar.ps1), '
+        + 'y todavía no ha llegado ninguna. Revisa que esa computadora esté prendida a las 21:30 y que tenga respaldo\\clave_web.txt.'
+      : 'No encuentro ninguna copia de la base. Corre respaldo\\respaldar.ps1 '
       + '(clic derecho → Ejecutar con PowerShell) y avísame si da error.';
     return;
   }
@@ -1982,7 +2042,8 @@ function pintarEstadoDeCopias(btn, txt){
                       : ' - NO salieron de esta PC.\n'));
 
   btn.title = `Última copia: ${e.local.cuando} (${e.local.mb} MB). `
-    + `Se guardan ${e.local.cuantas} en esta PC.\n${fuera}\n`
+    + (e.web ? `La bajó la computadora del centro y guarda ${e.local.cuantas} allí.\n${fuera}\n`
+             : `Se guardan ${e.local.cuantas} en esta PC.\n${fuera}\n`)
     + (e.tieneClave ? '' : 'OJO: falta respaldo\\clave.txt, así que nada sale cifrado ni sube.\n')
     + (e.fallas && e.fallas.length ? `\nÚltimos avisos:\n${e.fallas.join('\n')}\n` : '')
     + '\nClic para descargar además una copia en JSON.'
@@ -3092,6 +3153,7 @@ const ICONS = {
   pagos:'<rect x="2.6" y="5.4" width="18.8" height="13.2" rx="2"/><path d="M2.6 10h18.8M6.2 14.6h3.4"/>',
   finanzas:'<path d="M5 20.2V11M12 20.2V4M19 20.2v-6.4"/>',
   estadisticas:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  metaMes:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
   graficos:'<path d="M3.6 16.6 9 11.2l3.5 3.5 8-8"/><path d="M15.6 6.7h4.9v4.9"/>',
   ideas:'<path d="M9.4 18h5.2M10.4 21h3.2"/><path d="M12 3.2a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 1.9V16h5.2v-.1c0-.7.4-1.4 1-1.9A6 6 0 0 0 12 3.2z"/>',
   reportes:'<path d="M14.2 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V7.8z"/><path d="M14.2 3.5v4.3h4.3"/><path d="M9 16.6v-3.1M12 16.6v-5.2M15 16.6v-2"/>',
@@ -3199,6 +3261,7 @@ const PERMISO_DE_PESTANA = {
   pagos:         'pagos.ver',
   sillas:        'pagos.ver',              // alquiler de sillas: plata del centro
   finanzas:      'finanzas.reportes',
+  metaMes:       'finanzas.reportes',     // lleva gastos de casa de Luis: solo administración
   graficos:      'finanzas.reportes',
   ideas:         'finanzas.reportes',
   reportes:      'reportes.ver',
@@ -4249,6 +4312,7 @@ const TABS = [
   {id:'practicantes', label:'Practicantes', group:'Equipo'},
   {id:'asistencia', label:'Asistencia', group:'Equipo'},
   {id:'accesos', label:'Accesos al sistema', group:'Equipo'},
+  {id:'metaMes', label:'Meta del mes', group:'Dinero'},
   {id:'tarifas', label:'Tarifas', group:'Dinero'},
   {id:'pagos', label:'Pagos', group:'Dinero'},
   {id:'sillas', label:'Alquiler de sillas', group:'Dinero'},
@@ -4341,6 +4405,9 @@ function renderTabs(){
   // «¿por qué no me deja?» de un botón que siempre falla.
   const admin = esAdministrador();
   document.querySelectorAll('.soloAdmin').forEach(el => { el.style.display = admin ? '' : 'none'; });
+  // Actualizar ya no hace falta: el panel se pone al día solo. Queda para
+  // administración, que a veces quiere ver al instante lo que otra cargó.
+  const rb = document.getElementById('refreshBtn'); if(rb) rb.style.display = admin ? '' : 'none';
   nav.innerHTML = quien + groups.map(g=>`
     <div class="navgroup">
       <p class="navlabel">${g.label}</p>
@@ -4403,6 +4470,7 @@ document.addEventListener('click', e=>{
 
 function renderPanel(){
   const p = document.getElementById('panel');
+  tocadoDesdeQueSePinto = false;
   // Un paso de consultorio a medias se olvida al irse a otra pestaña: si
   // no, esa atención dejaría de contar como cruce sin que nadie lo sepa.
   if(currentTab !== 'citas') externaPorMover = null;
@@ -4440,6 +4508,7 @@ function renderPanel(){
     case 'estadisticas': p.innerHTML = viewEstadisticas(); break;
     case 'personal': p.innerHTML = viewPersonal(); if(document.getElementById('pn_category')) togglePersonalCampos(); break;
     case 'finanzas': p.innerHTML = viewFinanzas(); break;
+    case 'metaMes': p.innerHTML = viewMetaMes(); break;
     case 'graficos': p.innerHTML = viewGraficos(); break;
     case 'calendario': p.innerHTML = viewCalendario(); break;
     case 'ideas': p.innerHTML = viewIdeas(); break;
@@ -9030,6 +9099,7 @@ function viewResumen(){
       <div class="kpi ${margen>=0?'ok':'alert'}"><div class="num">${fmtMoney(margen)}</div><div class="label">Margen del mes (lo que queda al centro)</div></div>`}
     </div>
 
+    ${misionEnResumen()}
     ${estadisticasEnResumen()}
     ${externasEnResumen()}
 
@@ -17506,6 +17576,122 @@ function pintarAvisoDeVistaPrevia(){
   document.body.style.paddingTop = '44px';
 }
 
+/* ============ CUÁNTAS VECES ENTRÓ CADA PERSONA, Y PARA QUÉ ============
+   Luis lo pidió el 26/12/2026: con seis psicólogas, saber si alguien ya
+   entró, cuándo fue la última vez y qué hizo es lo que dice si el sistema
+   se está usando o si hay que llamarla. Sale de la auditoría del servidor
+   (las entradas, las historias que abrió y lo que guardó) y de sus notas
+   de sesión. Solo para quien administra el equipo. */
+let actividadDeCuentas = null;   // {idDeUsuario: {...}}
+
+async function cargarActividadDeCuentas(){
+  actividadDeCuentas = actividadDeCuentas || {};
+  try{
+    const j = await (await fetch(`${API_URL}?accion=actividad_usuarios`, {credentials:'same-origin'})).json();
+    if(j.ok){ actividadDeCuentas = j.actividad || {}; renderPanel(); }
+  }catch(e){ /* sin servidor no hay actividad que mostrar */ }
+}
+
+/* «hoy 10:24», «ayer 18:02», «el 23 dic. 2026 a las 09:15». */
+function cuandoFue(s){
+  if(!s) return '';
+  const d = new Date(String(s).replace(' ', 'T'));
+  if(isNaN(d)) return String(s);
+  const hh = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  const dia = new Date(d); dia.setHours(0,0,0,0);
+  const dif = Math.round((hoy - dia) / 86400000);
+  if(dif === 0) return 'hoy a las ' + hh;
+  if(dif === 1) return 'ayer a las ' + hh;
+  if(dif < 7) return 'hace ' + dif + ' días (' + fmtFechaCorta(fechaLocalISO(d)) + ', ' + hh + ')';
+  return 'el ' + fmtFechaCorta(fechaLocalISO(d)) + ' a las ' + hh;
+}
+
+function lineaDeActividad(u){
+  if(STORAGE_MODE !== 'api' || !puedo('usuarios.editar') || !u) return '';
+  if(actividadDeCuentas === null) cargarActividadDeCuentas();
+  const a = (actividadDeCuentas||{})[u.id];
+  if(!a || !a.entradas) return `<div class="hint" style="margin-top:4px">Todavía no ha entrado nunca</div>`;
+  return `<div class="hint" style="margin-top:4px" title="Tócale la llave 🔑 para ver qué hizo">
+    Entró ${a.entradas} ${a.entradas === 1 ? 'vez' : 'veces'} · la última ${cuandoFue(a.ultimaEntrada)}</div>`;
+}
+
+const NOMBRE_DE_LO_GUARDADO = {
+  appointments:'la agenda', patients:'pacientes', historia:'historias clínicas', payments:'pagos',
+  professionals:'profesionales', practicantes:'practicantes', expenses:'gastos', usuarios:'cuentas del equipo',
+  atencionesExternas:'otro consultorio', pruebaAplicaciones:'pruebas', materialEntregas:'entregas de material',
+  attendanceLog:'asistencia', talleres:'talleres', centerInfo:'datos del centro', alquilerSillas:'alquiler de sillas',
+  calendarEvents:'calendario', services:'tarifas', materiales:'materiales', pruebas:'catálogo de pruebas',
+  roomUsage:'uso de consultorios', products:'productos',
+};
+
+function nombreDePacientePorId(uid){
+  const p = (DB.patients||[]).find(x => x.id === uid);
+  return p ? enTitulo(p.name || '') : 'un paciente';
+}
+
+function textoDeMovimiento(m){
+  const d = m.datos || {};
+  switch(m.accion){
+    case 'LOGIN':            return '🔓 Entró al sistema';
+    case 'LOGOUT':           return '🔒 Salió del sistema';
+    case 'CAMBIO_CLAVE':     return '🔑 Cambió su clave';
+    case 'HISTORIA_ABIERTA': return '📋 Abrió la historia clínica de ' + nombreDePacientePorId(d.paciente);
+    case 'GUARDADO':         return d.coleccion === 'historia'
+      ? '💾 Guardó la historia clínica de ' + nombreDePacientePorId(d.paciente)
+      : '💾 Guardó cambios en ' + (NOMBRE_DE_LO_GUARDADO[d.coleccion] || d.coleccion || 'el panel');
+    case 'ASISTENTE_IA_NOTA':return '✨ Usó el asistente de IA en una nota';
+    case 'ASIGNAR_PRUEBA':   return '🧪 Asignó una prueba';
+    case 'CARGAR_PRUEBA':    return '🧪 Cargó una prueba';
+    case 'ENLACE_PROFESIONAL': return '📝 Generó un enlace de ficha';
+    default: return '• ' + String(m.accion||'').toLowerCase().replace(/_/g,' ');
+  }
+}
+
+function resumenDeActividad(u){
+  if(STORAGE_MODE !== 'api' || !puedo('usuarios.editar')) return '';
+  const a = (actividadDeCuentas||{})[u.id];
+  if(!a || !a.entradas){
+    return `<p class="hint" style="margin:8px 0 0">Todavía no ha entrado ni una vez.${
+      a && a.fallidosMes ? ` En los últimos 30 días hubo ${a.fallidosMes} intento(s) fallido(s) con su usuario.` : ''}</p>`;
+  }
+  const g = a.guardados || {};
+  const hizo = Object.entries(g).sort((x,y) => y[1]-x[1])
+    .map(([c,n]) => `${NOMBRE_DE_LO_GUARDADO[c] || c} (${n})`).join(', ');
+  return `<div style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
+      <div><span class="hint">Entró</span><br><b>${a.entradas} ${a.entradas===1?'vez':'veces'}</b>
+        <span class="hint">· ${a.entradasMes} en 30 días</span></div>
+      <div><span class="hint">Última entrada</span><br><b>${esc(cuandoFue(a.ultimaEntrada))}</b></div>
+      <div><span class="hint">Historias clínicas</span><br><b>${a.historiasAbiertas}</b>
+        <span class="hint">abiertas · ${a.pacientesVistos} paciente(s)</span></div>
+      <div><span class="hint">Notas de sesión</span><br><b>${a.notas}</b>
+        <span class="hint">escritas · ${a.notasFirmadas} firmadas</span></div>
+    </div>
+    ${hizo ? `<p class="hint" style="margin:8px 0 0">Guardó cambios en: ${esc(hizo)}.</p>` : ''}
+    ${a.ultimoMovimiento && a.ultimoMovimiento !== a.ultimaEntrada
+      ? `<p class="hint" style="margin:4px 0 0">Lo último que hizo fue ${esc(cuandoFue(a.ultimoMovimiento))}.</p>` : ''}
+    ${a.fallidosMes ? `<p class="hint alert" style="margin:4px 0 0">${a.fallidosMes} intento(s) de entrar con clave equivocada en los últimos 30 días.</p>` : ''}
+    <button class="btn small secondary" style="margin-top:8px" onclick="verMovimientosDeCuenta(${u.id})">Ver lo último que hizo</button>
+    <div id="ac_movimientos"></div>`;
+}
+
+async function verMovimientosDeCuenta(id){
+  const caja = document.getElementById('ac_movimientos'); if(!caja) return;
+  caja.innerHTML = `<p class="hint">Cargando…</p>`;
+  try{
+    const j = await (await fetch(`${API_URL}?accion=actividad_usuarios&id=${id}`, {credentials:'same-origin'})).json();
+    if(!j.ok) throw new Error(j.error);
+    const ms = j.movimientos || [];
+    caja.innerHTML = ms.length
+      ? `<div style="margin-top:8px;max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:8px">
+          <table style="width:100%;font-size:13px">${ms.map(m => `<tr>
+            <td style="white-space:nowrap;color:var(--muted);padding:4px 8px">${esc(cuandoFue(m.cuando))}</td>
+            <td style="padding:4px 8px">${esc(textoDeMovimiento(m))}</td></tr>`).join('')}</table></div>
+         <p class="hint" style="margin:4px 0 0">Las últimas ${ms.length} cosas que hizo, de la más reciente a la más antigua.</p>`
+      : `<p class="hint">No hay movimientos registrados.</p>`;
+  }catch(e){ caja.innerHTML = `<p class="hint alert">No se pudo leer su actividad.</p>`; }
+}
+
 function botonDeAcceso(personaId, coleccion){
   if(STORAGE_MODE !== 'api') return '';
   const u = accesoDe(personaId);
@@ -17516,8 +17702,12 @@ function botonDeAcceso(personaId, coleccion){
   const señal = !u.activo            ? '<span class="chip neutral">acceso desactivado</span>'
               : u.debeCambiarClave   ? '<span class="chip warn">no cambió su clave</span>'
                                      : '<span class="chip ok">con acceso</span>';
+  // Mandarle sus datos es lo que más se hace con una cuenta nueva: va a la
+  // vista, no escondido dentro de la ventana de la llave.
   return `<button class="btn small secondary" onclick="verAcceso('${personaId}','${coleccion}')"
-    title="Ver o quitar su acceso">🔑 ${esc(u.usuario)}</button> ${señal}`;
+    title="Ver o quitar su acceso">🔑 ${esc(u.usuario)}</button> ${señal}${u.activo ? `
+    <button class="btn small" onclick="enviarAccesoDesdeFila('${personaId}','${coleccion}')"
+      title="Mandarle por WhatsApp su usuario, su clave y cómo cambiarla">📲 Enviarle su acceso</button>` : ''}${lineaDeActividad(u)}`;
 }
 
 async function verAcceso(personaId, coleccion){
@@ -17542,6 +17732,10 @@ async function verAcceso(personaId, coleccion){
 
   const persona = (DB[coleccion]||[]).find(p => p.id === personaId);
   if(!persona){ caja.innerHTML = `<p class="hint alert">No encuentro a esa persona.</p>`; return; }
+  if(STORAGE_MODE === 'api' && puedo('usuarios.editar')){
+    try{ const j = await (await fetch(`${API_URL}?accion=actividad_usuarios`, {credentials:'same-origin'})).json();
+         if(j.ok) actividadDeCuentas = j.actividad || {}; }catch(e){}
+  }
   caja.innerHTML = cuerpoDeAcceso(persona, coleccion);
   pintarPermisosDeAcceso();
 }
@@ -17706,21 +17900,26 @@ function cuerpoDeAcceso(persona, coleccion){
       <p style="margin:10px 0 0">${u.activo
         ? '<span class="chip ok">Puede entrar</span>'
         : '<span class="chip neutral">No puede entrar</span>'} ${cambio}</p>
-      <p class="hint" style="margin:8px 0 0">${u.ultimoAcceso
+      ${(STORAGE_MODE === 'api' && puedo('usuarios.editar')) ? resumenDeActividad(u) : `<p class="hint" style="margin:8px 0 0">${u.ultimoAcceso
         ? 'Entró por última vez el '+String(u.ultimoAcceso).slice(0,10)
-        : 'Todavía no ha entrado ni una vez.'}</p>
+        : 'Todavía no ha entrado ni una vez.'}</p>`}
+      ${u.activo ? `<button class="btn" style="margin-top:10px" onclick="abrirEnvioDeAcceso('${persona.id}', '${coleccion}')">📲 Enviarle sus datos de acceso</button>` : ''}
     </div>
 
     <div class="field">
-      <label>¿Qué puede hacer?</label>
-      <select onchange="cambiarRolDesdeAcceso(${u.id}, this.value, '${persona.id}', '${coleccion}')"
-              ${u.soyYo? 'disabled':''}>
-        ${rolesDelSistema.map(r=>`<option value="${r.clave}"${(u.roles||[])[0]===r.clave?' selected':''}>${esc(r.nombre)}</option>`).join('')}
-      </select>
-      <p class="hint" style="margin-top:4px">${ROL_EXPLICADO[(u.roles||[])[0]]||''}</p>
-      ${u.soyYo? '<p class="hint">Es tu propia cuenta: no puedes cambiarte el rol a ti mismo.</p>':''}
+      <label>¿Qué puede hacer? <span class="hint" style="font-weight:normal">Puedes marcar más de uno: se suman.</span></label>
+      <div id="ac_roles" style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+        ${rolesDelSistema.map(r=>`<label style="display:flex;gap:10px;align-items:flex-start;font-weight:normal;cursor:pointer">
+          <input type="checkbox" value="${esc(r.clave)}" style="margin-top:3px;width:auto"
+                 ${(u.roles||[]).includes(r.clave)?'checked':''} ${u.soyYo?'disabled':''}
+                 onchange="cambiarRolesDesdeAcceso(${u.id}, '${persona.id}', '${coleccion}', this)">
+          <span><b>${esc(r.nombre)}</b>${(ROL_EXPLICADO[r.clave]||r.descripcion)
+            ? `<br><span class="hint">${esc(ROL_EXPLICADO[r.clave]||r.descripcion)}</span>` : ''}</span></label>`).join('')}
+      </div>
+      ${u.soyYo? '<p class="hint">Es tu propia cuenta: no puedes cambiarte el perfil a ti mismo.</p>':''}
     </div>
 
+    <div id="ac_envio"></div>
     <div id="ac_permisos" data-usuario="${u.id}" style="margin-top:14px">
       <p class="hint">Cargando lo que puede hacer…</p></div>
 
@@ -17755,7 +17954,7 @@ async function crearAcceso(personaId, coleccion){
     if(!j.ok){ caja.innerHTML = `<p class="hint alert">${esc(j.error||'No se pudo crear.')}</p>`; return; }
     DB.usuarios = await getColl('usuarios', []);
     const persona = (DB[coleccion]||[]).find(p=>p.id===personaId) || {};
-    caja.innerHTML = cajaCredenciales(j, persona);
+    caja.innerHTML = cajaCredenciales({...j, rol}, persona);
     renderPanel();
   }catch(e){
     caja.innerHTML = `<p class="hint alert">No se pudo conectar con el servidor.</p>`;
@@ -17763,14 +17962,7 @@ async function crearAcceso(personaId, coleccion){
 }
 
 function mensajeDeCredenciales(j, persona){
-  const centro = (DB.centerInfo||{}).name || 'el Centro Psicológico MAGUSA';
-  return `Hola ${String(j.nombre||'').split(' ')[0]}, te escribo de ${centro}.\n\n`
-    + `Ya tienes tu acceso al sistema:\n\n`
-    + `Usuario: ${j.usuario}\n`
-    + `Clave: ${j.clave} (tu DNI)\n\n`
-    + `${baseDelSistema()}/\n\n`
-    + `Al entrar te va a pedir que cambies la clave por una tuya. `
-    + `Hazlo de una vez: esa que te paso la conocemos varios.`;
+  return mensajeDeAcceso({nombre: j.nombre || persona.name, usuario: j.usuario, clave: j.clave, roles: j.roles || (j.rol ? [j.rol] : [])});
 }
 
 function cajaCredenciales(j, persona){
@@ -17798,6 +17990,106 @@ function cajaCredenciales(j, persona){
     ${(!wa && !mail)? `<p class="hint">No tiene teléfono ni correo en su ficha:
       copia el mensaje y mándaselo por donde prefieras.</p>`:''}
   </div>`;
+}
+
+/* Lo que se le dice a cada quien según su perfil, en una línea. */
+const PARA_QUE_SIRVE_EL_ACCESO = {
+  admin:       'administrar todo el sistema del centro',
+  recepcion:   'manejar la agenda, registrar pacientes y los cobros',
+  profesional: 'ver tu agenda, registrar a tus pacientes y llevar sus historias clínicas (cada profesional ve solo a sus propios pacientes)',
+  practicante: 'consultar la agenda del centro',
+  caja:        'registrar los pagos y entregar los recibos',
+  seguimiento: 'revisar las alertas y hacer el seguimiento a los pacientes',
+};
+
+/* El mensaje con los datos para entrar. Saluda según la hora —lo primero
+   es el saludo—, le habla por su nombre, le dice para qué le va a servir
+   según sus perfiles, y solo pone una clave si de verdad la sabemos: si
+   ya puso la suya, nadie más la conoce y mandarle el DNI la confundiría. */
+function mensajeDeAcceso({nombre, usuario, clave, roles}){
+  const centro = (DB.centerInfo||{}).nombreComercial || (DB.centerInfo||{}).name || 'el Centro Psicológico MAGUSA';
+  const pila = nombreDePila(nombre);
+  const usos = (roles||[]).map(r => PARA_QUE_SIRVE_EL_ACCESO[r]).filter(Boolean);
+  const para = usos.length > 1 ? usos.slice(0,-1).join(', ') + ' y ' + usos[usos.length-1] : (usos[0] || '');
+  const h = new Date().getHours();
+  const despedida = h < 12 ? '¡Que tengas un excelente día!' : h < 19 ? '¡Que tengas una linda tarde!' : '¡Que tengas una buena noche!';
+  // Ideas para la clave nueva, no una clave: si el centro se la eligiera,
+  // la conocería, que es justo lo que el cambio quiere evitar.
+  const ideas = `Algunas ideas para que tu clave sea segura y fácil de recordar:\n`
+    + `• Que tenga al menos 8 caracteres.\n`
+    + `• Combina letras, números y algún signo (por ejemplo + o #).\n`
+    + `• Puedes usar una frase corta tuya, como «Cafe+Lunes2027» (inventa la tuya, no copies el ejemplo).\n`
+    + `• Evita tu DNI, tu fecha de nacimiento o tu nombre.\n`
+    + `• No la compartas con nadie: ni nosotros la vamos a conocer.\n\n`;
+  return `${saludoDelDia()}${pila ? ', ' + pila : ''} 👋\n`
+    + `Te saluda el equipo de ${centro}. Es un gusto que formes parte de nuestro equipo.\n\n`
+    + `Ya tienes tu acceso al sistema del centro${para ? '. Desde ahí vas a poder ' + para : ''}.\n\n`
+    + `*Tus datos para entrar:*\n`
+    + `🌐 ${baseDelSistema()}/\n`
+    + `👤 Usuario: ${usuario}\n`
+    + (clave
+        ? `🔑 Clave inicial: ${clave} (tu DNI)\n\n`
+          + `Al entrar por primera vez, el sistema te va a pedir que crees tu propia clave; `
+          + `hasta que lo hagas no te dejará usar nada más. `
+          + `Hazlo de una vez: la clave inicial la conocemos varios.\n\n` + ideas
+        : `🔑 Clave: la que creaste tú.\n\n`
+          + `Si no la recuerdas, avísame y te la reinicio: entrarás con tu DNI y el sistema `
+          + `te pedirá crear una nueva.\n\n` + ideas)
+    + `Cualquier duda, con gusto te ayudo. ${despedida}\n\n`
+    + `Atentamente,\nEquipo de ${centro}`;
+}
+
+async function enviarAccesoDesdeFila(personaId, coleccion){
+  await verAcceso(personaId, coleccion);
+  if(document.getElementById('ac_envio')) abrirEnvioDeAcceso(personaId, coleccion);
+}
+
+/* La ventana de envío: el texto se puede retocar antes de mandarlo. Sin
+   celular en la ficha no se esconde el botón: pide el número y lo abre. */
+function abrirEnvioDeAcceso(personaId, coleccion){
+  const persona = (DB[coleccion]||[]).find(p => p.id === personaId) || {};
+  const u = accesoDe(personaId); if(!u) return;
+  const dni = String(persona.dni||'').replace(/\D/g,'');
+  const nombre = persona.name || (coleccion==='professionals' ? professionalDisplayName(persona) : '') || u.nombre || '';
+  const texto = mensajeDeAcceso({nombre, usuario:u.usuario, clave: u.debeCambiarClave && dni.length===8 ? dni : null, roles:u.roles});
+  const caja = document.getElementById('ac_envio') || document.getElementById('ac_resultado');
+  caja.innerHTML = `<div class="card" style="margin:0 0 14px;border-color:var(--primary)">
+    <h3 style="margin-top:0">Mensaje para ${esc(nombreDePila(nombre) || u.usuario)}</h3>
+    <p class="hint" style="margin-top:0">Puedes cambiar lo que quieras antes de enviarlo.${u.debeCambiarClave ? ''
+      : ' Ya puso su propia clave, así que el mensaje no lleva ninguna.'}</p>
+    <textarea id="ac_mensaje" rows="16" style="width:100%;font-size:14px">${esc(texto)}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn" onclick="enviarAccesoPorWhatsApp('${personaId}','${coleccion}')">📲 Enviar por WhatsApp${persona.phone ? '' : '…'}</button>
+      <button class="btn secondary" onclick="copyToClipboard(document.getElementById('ac_mensaje').value, this)">Copiar el mensaje</button>
+      ${persona.email ? `<a class="btn secondary" href="#" onclick="this.href=mailLink('${esc(persona.email)}','Tu acceso al sistema del centro',document.getElementById('ac_mensaje').value)">Por correo</a>` : ''}
+    </div>
+  </div>`;
+  caja.scrollIntoView({block:'nearest', behavior:'smooth'});
+}
+
+function enviarAccesoPorWhatsApp(personaId, coleccion){
+  const persona = (DB[coleccion]||[]).find(p => p.id === personaId) || {};
+  const texto = (document.getElementById('ac_mensaje')||{}).value || '';
+  let tel = persona.phone;
+  if(!waLink(tel, 'x')){
+    tel = prompt('No tiene celular en su ficha. ¿A qué número se lo mando?', '');
+    if(!tel) return;
+    if(!waLink(tel, 'x')){ alert('Ese número no parece un celular. Revisa que tenga 9 dígitos.'); return; }
+  }
+  window.open(waLink(tel, texto), '_blank', 'noopener');
+}
+
+async function cambiarRolesDesdeAcceso(id, personaId, coleccion, casilla){
+  const roles = [...document.querySelectorAll('#ac_roles input:checked')].map(c => c.value);
+  if(!roles.length){
+    casilla.checked = true;
+    alert('Tiene que quedar con al menos un perfil.\n\nSi lo que quieres es que no entre, usa «Quitarle el acceso».');
+    return;
+  }
+  DB.usuarios = (DB.usuarios||[]).map(u=> u.id===id? {...u, roles} : u);
+  if(await setColl('usuarios', DB.usuarios)) showToast('Listo, sus perfiles quedaron guardados.');
+  await verAcceso(personaId, coleccion);   // relee del servidor: si no se guardó, vuelve a lo que había
+  renderPanel();
 }
 
 async function cambiarRolDesdeAcceso(id, rol, personaId, coleccion){
@@ -34012,6 +34304,398 @@ function bloqueHistoriaMateriales(patient){
   </table></div>`;
 }
 
+/* ======================= META DEL MES =======================
+   Luis lo armó a mano en dos hojas el 26/12/2026 —«¿Cuánto debo
+   facturar cada mes?» y «¿Cuánto va a cada cuenta?»— y pidió tenerlo en
+   el sistema, con una misión diaria de 6 a 7 pacientes y el rendimiento
+   del equipo al lado. Es de administración y solo de administración:
+   lleva gastos de su casa (los colegios de sus hijos), y por eso se
+   guarda en 'metaDelCentro', una de las FINANZAS_PRIVADAS del servidor
+   (exige finanzas.reportes para leer y para escribir).
+
+   Los gastos van en tres grupos, y la diferencia NO es de forma:
+   - «Con comprobante»: lo paga y lo justifica MAGUSA. Se resta ANTES de
+     la renta, así que baja el impuesto.
+   - «Sin comprobante»: es del centro (el alquiler, la luz) pero sin
+     recibo la empresa no lo puede deducir. Sale de la cuenta personal,
+     DESPUÉS de pagar renta (10 %) y la retención al retirar (5 %).
+   - «Tuyo»: los colegios. Siempre de la cuenta personal.
+   Por eso la segunda hoja pedía más (S/ 9 050) que la primera (S/ 8 710):
+   la primera trataba el alquiler como deducible. La pantalla dice cuánto
+   cuesta al mes no tener comprobante, que es el argumento para pedirlo. */
+
+const META_POR_DEFECTO = {
+  escenarios: [
+    {nombre:'Precio de hoy',      presencial:50, virtual:45},
+    {nombre:'Precio recomendado', presencial:70, virtual:60},
+    {nombre:'Siguiente aumento',  presencial:80, virtual:70},
+  ],
+  escenarioMeta: 0,           // con qué precios se cobra ahora: de ahí sale la misión
+  pagoPresencial: 20, pagoVirtual: 15,
+  presencialPct: 70, diasAlMes: 25,
+  igvIncluido: true, igv: 18, renta: 10, dividendo: 5,
+  misionMin: 6, misionMax: 7,
+  // Los montos reales los escribe administración en la pantalla y viven en
+  // la base (metaDelCentro): son finanzas privadas y este archivo va a GitHub.
+  gastos: [
+    {nombre:'Alquiler', monto:0, tipo:'sinComprobante', incluir:true},
+    {nombre:'Servicios (luz y agua)', monto:0, tipo:'sinComprobante', incluir:true},
+    {nombre:'Contadora', monto:0, tipo:'empresa', incluir:true},
+    {nombre:'Internet', monto:0, tipo:'empresa', incluir:true},
+    {nombre:'Teléfono del centro', monto:0, tipo:'empresa', incluir:true},
+    {nombre:'Gastos personales', monto:0, tipo:'personal', incluir:true},
+  ],
+};
+
+const TIPOS_DE_GASTO_META = {
+  empresa:        {titulo:'Con comprobante', sub:'Lo paga y lo justifica MAGUSA: baja el impuesto', color:'var(--primary)'},
+  sinComprobante: {titulo:'Del centro, sin comprobante', sub:'Es de MAGUSA, pero sin recibo sale de tu cuenta personal', color:'#C078A8'},
+  personal:       {titulo:'Tuyo', sub:'Colegios de los pequeños: siempre de tu cuenta personal', color:'#D8A854'},
+};
+
+let metaCargando = false;
+let metaAjustesAbiertos = false;
+
+function metaDelCentro(){
+  const m = DB.metaDelCentro;
+  if(!m || Array.isArray(m) || !m.escenarios) return null;
+  return m;
+}
+
+async function cargarMetaDelCentro(){
+  if(metaCargando) return;
+  metaCargando = true;
+  try{
+    const v = await getColl('metaDelCentro', null);
+    DB.metaDelCentro = (v && !Array.isArray(v) && v.escenarios) ? v : structuredClone(META_POR_DEFECTO);
+  }finally{ metaCargando = false; }
+  renderPanel();
+}
+
+function guardarMeta(){
+  const m = metaDelCentro(); if(!m) return;
+  setColl('metaDelCentro', m);
+  renderPanel();
+}
+
+/* Lo que se necesita facturar con unos precios dados, y adónde va cada sol.
+   Facturar N sesiones deja, por sesión, el precio sin IGV menos lo que se
+   le paga a la psicóloga (a). De la ganancia sale la renta; de lo que se
+   retira, la retención; con lo que llega a la cuenta personal se paga lo
+   que no tiene comprobante y lo tuyo. Se busca el menor N que alcanza. */
+function calcularMeta(m, esc, todoConComprobante){
+  const p = Math.min(100, Math.max(0, Number(m.presencialPct)||0)) / 100;
+  const fIgv = m.igvIncluido ? 1 / (1 + (Number(m.igv)||0)/100) : 1;
+  const r = (Number(m.renta)||0)/100, dv = (Number(m.dividendo)||0)/100;
+  const suma = (t) => (m.gastos||[]).filter(g => g.incluir !== false && (todoConComprobante && t==='empresa'
+      ? g.tipo !== 'personal' : g.tipo === t)).reduce((s,g) => s + (Number(g.monto)||0), 0);
+  const D = suma('empresa'), ND = todoConComprobante ? 0 : suma('sinComprobante'), PER = suma('personal');
+  const Pp = Number(esc.presencial)||0, Pv = Number(esc.virtual)||0;
+  const Hp = Number(m.pagoPresencial)||0, Hv = Number(m.pagoVirtual)||0;
+  const a = (p*Pp + (1-p)*Pv) * fIgv - (p*Hp + (1-p)*Hv);
+  const cuentas = (N) => {
+    const pres = Math.round(N * p), virt = N - pres;
+    const F = pres*Pp + virt*Pv;
+    const igv = F - F*fIgv;
+    const psi = pres*Hp + virt*Hv;
+    const ganancia = F - igv - psi - D;
+    const renta = Math.max(0, ganancia) * r;
+    const retiroBruto = Math.max(0, ganancia - renta);
+    const retencion = retiroBruto * dv;
+    const personal = retiroBruto - retencion;
+    return {N, pres, virt, F, igv, psi, D, ND, PER, ganancia, renta, retencion, personal,
+            sobra: personal - ND - PER, empresa: igv + psi + D + renta + retencion};
+  };
+  if(a <= 0) return {imposible:true, a, D, ND, PER};
+  const k = (1-r)*(1-dv) || 1;
+  let N = Math.max(0, Math.ceil((D + (ND + PER)/k) / a));
+  let c = cuentas(N);
+  for(let i = 0; c.sobra < 0 && i < 50; i++) c = cuentas(++N);
+  return {...c, a, imposible:false};
+}
+
+/* Lunes a sábado: los días en que se atiende. */
+function diasHabilesDelMes(anio, mes, hastaDia){
+  const ult = new Date(anio, mes + 1, 0).getDate();
+  let n = 0;
+  for(let d = 1; d <= Math.min(ult, hastaDia || ult); d++){ if(new Date(anio, mes, d).getDay() !== 0) n++; }
+  return n;
+}
+
+/* Lo que de verdad va pasando este mes, para compararlo con la meta. */
+function avanceDelMes(m, meta){
+  const hoy = new Date(), mes = todayISO().slice(0,7), hoyISO = todayISO();
+  const dadas = (DB.appointments||[]).filter(a => citaDelCentroAtendida(a) && String(a.date||'').startsWith(mes));
+  const deHoy = dadas.filter(a => a.date === hoyISO).length;
+  const porVenirHoy = (DB.appointments||[]).filter(a => !a.ajena && a.date === hoyISO
+      && !['Cancelada','Completada','No asistió'].includes(a.status)).length;
+  const habMes = diasHabilesDelMes(hoy.getFullYear(), hoy.getMonth());
+  const habHoy = diasHabilesDelMes(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const metaN = meta && !meta.imposible ? meta.N : 0;
+  const esperado = Math.round(metaN * habHoy / (habMes || 1));
+  const ritmo = habHoy ? dadas.length / habHoy : 0;
+  const proyeccion = Math.round(ritmo * habMes);
+  const generado = dadas.reduce((s,a) => s + precioDeSesion((DB.patients||[]).find(p => p.id === a.patientId)), 0);
+  const cobrado = (DB.payments||[]).filter(pm => String(pm.date||'').slice(0,7) === mes)
+      .reduce((s,pm) => s + Number(pm.amount||0), 0);
+  // Por psicóloga: cuántas dio, en cuántos días, y cuánto aporta a la meta.
+  const porProf = new Map();
+  dadas.forEach(a => {
+    const k = a.professionalId || '—';
+    if(!porProf.has(k)) porProf.set(k, {id:k, n:0, hoy:0, dias:new Set(), pres:0, virt:0, valor:0});
+    const g = porProf.get(k);
+    g.n++; g.dias.add(a.date); if(a.date === hoyISO) g.hoy++;
+    if(a.modality === 'Virtual') g.virt++; else g.pres++;
+    g.valor += precioDeSesion((DB.patients||[]).find(p => p.id === a.patientId));
+  });
+  return {dadas: dadas.length, deHoy, porVenirHoy, habMes, habHoy, esperado, ritmo, proyeccion,
+          generado, cobrado, porProf: [...porProf.values()].sort((x,y) => y.n - x.n)};
+}
+
+/* La tarjeta del Resumen: la misión de hoy, a la vista apenas se entra. */
+function misionEnResumen(){
+  if(SOLO_PERSONAL || !puedo('finanzas.reportes') || !puedo('ver.todo')) return '';
+  if(DB.metaDelCentro === undefined){ cargarMetaDelCentro(); return ''; }
+  const m = metaDelCentro(); if(!m) return '';
+  const meta = calcularMeta(m, m.escenarios[m.escenarioMeta] || m.escenarios[0]);
+  const av = avanceDelMes(m, meta);
+  const mision = Math.max(Number(m.misionMin)||0, meta.imposible ? 0 : Math.ceil(meta.N / (Number(m.diasAlMes)||25)));
+  const pct = mision ? Math.min(100, Math.round(av.deHoy * 100 / mision)) : 0;
+  const pctMes = meta.N ? Math.min(100, Math.round(av.dadas * 100 / meta.N)) : 0;
+  return `<div class="card" style="margin-bottom:16px;cursor:pointer;border-left:4px solid var(--primary)"
+      onclick="currentTab='metaMes'; renderTabs(); renderPanel();">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+      <h3 style="margin:0">🎯 Misión de hoy: ${mision} atenciones</h3><span class="hint">Ver la meta del mes →</span></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:10px">
+      <div><b style="font-size:22px">${av.deHoy}</b> <span class="hint">de ${mision} atendidas hoy${av.porVenirHoy ? ` · ${av.porVenirHoy} por atender` : ''}</span>
+        ${barraDeMeta(pct)}</div>
+      <div><b style="font-size:22px">${av.dadas}</b> <span class="hint">de ${meta.imposible ? '—' : meta.N} en el mes · a hoy deberían ir ${av.esperado}</span>
+        ${barraDeMeta(pctMes, av.dadas >= av.esperado)}</div>
+    </div>
+  </div>`;
+}
+
+function barraDeMeta(pct, bien){
+  const color = pct >= 100 || bien ? 'var(--ok, #2e7d4f)' : pct >= 60 ? '#D8A854' : '#F06C60';
+  return `<div style="height:8px;background:var(--surface-alt);border-radius:6px;margin-top:6px;overflow:hidden">
+    <div style="height:100%;width:${Math.max(2, pct)}%;background:${color}"></div></div>`;
+}
+
+function viewMetaMes(){
+  if(DB.metaDelCentro === undefined){ cargarMetaDelCentro(); return `<div class="card"><p class="hint">Cargando la meta…</p></div>`; }
+  const m = metaDelCentro() || (DB.metaDelCentro = structuredClone(META_POR_DEFECTO));
+  const S = n => 'S/ ' + Math.round(Number(n)||0).toLocaleString('en-US');
+  const calc = m.escenarios.map(e => calcularMeta(m, e));
+  const iMeta = Math.min(m.escenarios.length - 1, Math.max(0, Number(m.escenarioMeta)||0));
+  const meta = calc[iMeta];
+  const dias = Number(m.diasAlMes) || 25;
+  const av = avanceDelMes(m, meta);
+  const necesariaDia = meta.imposible ? 0 : Math.ceil(meta.N / dias);
+  const mision = Math.max(Number(m.misionMin)||0, necesariaDia);
+
+  // Lo que dice la misión que Luis se puso (6 a 7 al día), con los precios de cada escenario.
+  const conMision = (n, i) => { const c = calc[i]; if(c.imposible) return null;
+    const N = n * dias; const p = (Number(m.presencialPct)||0)/100;
+    const F = Math.round(N*p)*m.escenarios[i].presencial + (N - Math.round(N*p))*m.escenarios[i].virtual;
+    return {N, F, alcanza: N >= c.N}; };
+
+  const tarjetas = m.escenarios.map((e, i) => {
+    const c = calc[i], esMeta = i === iMeta;
+    return `<div class="card" style="margin:0;${esMeta ? 'background:var(--primary);color:#fff;border-color:var(--primary)' : ''}">
+      <div style="font-weight:700;${esMeta ? 'color:#D8A854' : 'color:#7a4f96'}">${esc(e.nombre)}${esMeta ? ' · el que cobras' : ''}</div>
+      <div style="font-size:13px;opacity:.85">S/ ${e.presencial} presencial · S/ ${e.virtual} virtual</div>
+      ${c.imposible ? `<p style="margin:10px 0 0">Con estos precios cada sesión deja menos de lo que se le paga a la psicóloga: no hay meta posible.</p>` : `
+      <div style="font-size:13px;margin-top:10px;opacity:.85">Debes facturar al mes</div>
+      <div style="font-size:30px;font-weight:800;line-height:1.1">${S(c.F)}</div>
+      <div style="font-size:13px;margin-top:4px"><b>${c.N} sesiones al mes</b><br>unas ${Math.round(c.N/dias*6)} por semana, <b>${Math.ceil(c.N/dias)} por día</b></div>`}
+      ${esMeta ? '' : `<button class="btn small secondary" style="margin-top:10px" onclick="metaCambiar('escenarioMeta', ${i})">Es el que cobro</button>`}
+    </div>`;
+  }).join('');
+
+  const fila = (t, f, clase) => `<tr class="${clase||''}"><td>${t}</td>${calc.map((c, i) => `<td style="text-align:right">${c.imposible ? '—' : f(c, i)}</td>`).join('')}</tr>`;
+  const pasoAPaso = `<table class="table" style="width:100%">
+    <thead><tr><th></th>${m.escenarios.map(e => `<th style="text-align:right">${esc(e.nombre)}</th>`).join('')}</tr></thead>
+    <tbody>
+      ${fila('Sesiones presenciales', (c,i) => `${c.pres} × S/ ${m.escenarios[i].presencial}`)}
+      ${fila('Sesiones virtuales', (c,i) => `${c.virt} × S/ ${m.escenarios[i].virtual}`)}
+      ${fila('<b>Facturación del mes</b>', c => `<b>${S(c.F)}</b>`)}
+      ${m.igvIncluido ? fila(`IGV (${m.igv} % incluido en el precio)`, c => '− ' + S(c.igv)) : ''}
+      ${fila(`Pago a psicólogas (S/ ${m.pagoPresencial} y S/ ${m.pagoVirtual})`, c => '− ' + S(c.psi))}
+      ${fila('Gastos con comprobante', c => '− ' + S(c.D))}
+      ${fila(`Impuesto a la renta (${m.renta} % de la ganancia)`, c => '− ' + S(c.renta))}
+      ${fila(`Retención al retirar la ganancia (${m.dividendo} %)`, c => '− ' + S(c.retencion))}
+      ${fila('<b>Llega a tu cuenta personal</b>', c => `<b>${S(c.personal)}</b>`)}
+      ${fila('Gastos del centro sin comprobante', c => '− ' + S(c.ND))}
+      ${fila('Colegios y gastos tuyos', c => '− ' + S(c.PER))}
+      ${fila('<b>Te sobra</b>', c => `<b>${S(c.sobra)}</b>`)}
+    </tbody></table>`;
+
+  // Lo que cuesta no tener comprobante: la misma meta si todo lo del centro se pudiera justificar.
+  const ideal = calcularMeta(m, m.escenarios[iMeta], true);
+  const costoSinComprobante = (!meta.imposible && !ideal.imposible) ? meta.F - ideal.F : 0;
+
+  const lineasCuenta = (filas) => filas.map(([t, v]) => `<tr><td>${t}</td><td style="text-align:right">${S(v)}</td></tr>`).join('');
+  const gastosDe = t => (m.gastos||[]).filter(g => g.tipo === t && g.incluir !== false);
+  const reparto = meta.imposible ? '' : `<div class="row" style="gap:14px;align-items:stretch">
+    <div class="col card" style="margin:0;border-color:var(--primary)">
+      <h3 style="margin:0">Se queda en la empresa</h3>
+      <div style="font-size:26px;font-weight:800">${S(meta.empresa)}</div>
+      <p class="hint" style="margin:0 0 8px">S/ ${Math.round(meta.empresa*100/(meta.F||1))} de cada S/ 100 que entran</p>
+      <table class="table" style="width:100%">${lineasCuenta([['IGV', meta.igv], ['Psicólogas', meta.psi],
+        ...gastosDe('empresa').map(g => [esc(g.nombre), g.monto]), ['Impuesto a la renta', meta.renta], ['Retención al retirar', meta.retencion]])}
+        <tr><td><b>Total</b></td><td style="text-align:right"><b>${S(meta.empresa)}</b></td></tr></table>
+    </div>
+    <div class="col card" style="margin:0;border-color:#B490C0">
+      <h3 style="margin:0">Pasa a tu cuenta personal</h3>
+      <div style="font-size:26px;font-weight:800">${S(meta.personal)}</div>
+      <p class="hint" style="margin:0 0 8px">S/ ${Math.round(meta.personal*100/(meta.F||1))} de cada S/ 100 que entran</p>
+      <table class="table" style="width:100%">${lineasCuenta([...gastosDe('sinComprobante').map(g => [esc(g.nombre) + ' <span class="hint">(sin comprobante)</span>', g.monto]),
+        ...gastosDe('personal').map(g => [esc(g.nombre), g.monto]), ['Te sobra', meta.sobra]])}
+        <tr><td><b>Total</b></td><td style="text-align:right"><b>${S(meta.personal)}</b></td></tr></table>
+    </div></div>`;
+
+  const nombreProf = id => { const pr = (DB.professionals||[]).find(x => x.id === id); return pr ? nombreCortoProfesional(pr) : 'Sin profesional'; };
+  const equipo = av.porProf.length ? `<table class="table" style="width:100%">
+      <thead><tr><th>Profesional</th><th style="text-align:right">Hoy</th><th style="text-align:right">En el mes</th>
+        <th style="text-align:right">Días que atendió</th><th style="text-align:right">Promedio por día</th>
+        <th style="text-align:right">Presencial / virtual</th><th style="text-align:right">Aporte a la meta</th><th style="text-align:right">Generado</th></tr></thead>
+      <tbody>${av.porProf.map(g => `<tr><td>${esc(nombreProf(g.id))}</td>
+        <td style="text-align:right">${g.hoy}</td><td style="text-align:right"><b>${g.n}</b></td>
+        <td style="text-align:right">${g.dias.size}</td><td style="text-align:right">${(g.n / (g.dias.size||1)).toFixed(1)}</td>
+        <td style="text-align:right">${g.pres} / ${g.virt}</td>
+        <td style="text-align:right">${meta.N ? Math.round(g.n*100/meta.N) + ' %' : '—'}</td>
+        <td style="text-align:right">${S(g.valor)}</td></tr>`).join('')}
+      <tr><td><b>Todo el centro</b></td><td style="text-align:right"><b>${av.deHoy}</b></td><td style="text-align:right"><b>${av.dadas}</b></td>
+        <td></td><td style="text-align:right">${av.ritmo.toFixed(1)} <span class="hint">por día hábil</span></td><td></td>
+        <td style="text-align:right"><b>${meta.N ? Math.round(av.dadas*100/meta.N) + ' %' : '—'}</b></td><td style="text-align:right"><b>${S(av.generado)}</b></td></tr>
+      </tbody></table>` : `<p class="hint">Todavía no hay atenciones completadas este mes.</p>`;
+
+  const veredicto = meta.imposible ? '' : av.proyeccion >= meta.N
+    ? `Al ritmo de este mes (${av.ritmo.toFixed(1)} por día hábil) se llega a unas <b>${av.proyeccion}</b>: la meta de ${meta.N} se cumple.`
+    : `Al ritmo de este mes (${av.ritmo.toFixed(1)} por día hábil) se llega a unas <b>${av.proyeccion}</b> de ${meta.N}: faltarían <b>${meta.N - av.proyeccion}</b>. Para llegar hacen falta <b>${Math.ceil(Math.max(0, meta.N - av.dadas) / Math.max(1, av.habMes - av.habHoy))}</b> por día en los ${av.habMes - av.habHoy} días hábiles que quedan.`;
+
+  const misiones = [Number(m.misionMin)||6, Number(m.misionMax)||7].filter((v, i, a) => a.indexOf(v) === i);
+  const lecturaMision = misiones.map(n => { const r = conMision(n, iMeta); if(!r) return '';
+    return `<li>Con <b>${n} al día</b> son ${r.N} al mes y se facturan unos <b>${S(r.F)}</b>: ${r.alcanza
+      ? `cubre la meta con ${r.N - meta.N} sesiones de margen.` : `<b>no alcanza</b>: faltan ${meta.N - r.N} sesiones al mes.`}</li>`; }).join('');
+  const conOtroPrecio = iMeta !== 1 && calc[1] && !calc[1].imposible
+    ? `<li>Con el <b>${esc(m.escenarios[1].nombre.toLowerCase())}</b> la meta baja a ${calc[1].N} sesiones (${Math.ceil(calc[1].N/dias)} por día).</li>` : '';
+
+  const editorGastos = Object.entries(TIPOS_DE_GASTO_META).map(([t, info]) => {
+    const lista = (m.gastos||[]).map((g, i) => ({g, i})).filter(x => x.g.tipo === t);
+    const total = lista.filter(x => x.g.incluir !== false).reduce((s,x) => s + (Number(x.g.monto)||0), 0);
+    return `<div class="col card" style="margin:0;border-top:4px solid ${info.color}">
+      <h4 style="margin:0">${info.titulo}</h4><p class="hint" style="margin:2px 0 8px">${info.sub}</p>
+      ${lista.map(({g, i}) => `<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
+        <input type="checkbox" style="width:auto" title="Sumarlo a la meta" ${g.incluir !== false ? 'checked' : ''} onchange="metaGasto(${i}, 'incluir', this.checked)">
+        <input value="${esc(g.nombre)}" style="flex:1;min-width:0" onchange="metaGasto(${i}, 'nombre', this.value)">
+        <input type="number" min="0" step="1" value="${Number(g.monto)||0}" style="width:80px;text-align:right" onchange="metaGasto(${i}, 'monto', this.value)">
+        <select style="width:auto" title="Mover a otro grupo" onchange="metaGasto(${i}, 'tipo', this.value)">${Object.entries(TIPOS_DE_GASTO_META).map(([k, x]) =>
+          `<option value="${k}"${k===t?' selected':''}>${x.titulo}</option>`).join('')}</select>
+        <button class="ibtn" title="Quitar" aria-label="Quitar" onclick="metaQuitarGasto(${i})">✕</button></div>`).join('')}
+      <button class="btn small secondary" onclick="metaAgregarGasto('${t}')">+ Agregar</button>
+      <p style="margin:8px 0 0;text-align:right"><b>Total ${S(total)}</b></p></div>`;
+  }).join('');
+
+  const num = (campo, etiqueta, paso) => `<div class="field"><label>${etiqueta}</label>
+    <input type="number" step="${paso||1}" value="${Number(m[campo])}" onchange="metaCambiar('${campo}', Number(this.value))"></div>`;
+
+  return `<h2>Meta del mes</h2>
+    <p class="hint" style="margin-top:-6px">Solo la ves tú. Las psicólogas y la recepción no tienen acceso a esta pestaña.</p>
+
+    <div class="card" style="border-left:4px solid var(--primary)">
+      <h3 style="margin-top:0">🎯 Misión de hoy: ${mision} atenciones</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px">
+        <div><span class="hint">Hoy</span><br><b style="font-size:26px">${av.deHoy}</b> <span class="hint">de ${mision} atendidas${av.porVenirHoy ? ` · ${av.porVenirHoy} por atender` : ''}</span>
+          ${barraDeMeta(mision ? Math.round(av.deHoy*100/mision) : 0)}</div>
+        <div><span class="hint">En el mes</span><br><b style="font-size:26px">${av.dadas}</b> <span class="hint">de ${meta.imposible ? '—' : meta.N} · a hoy deberían ir ${av.esperado}</span>
+          ${barraDeMeta(meta.N ? Math.round(av.dadas*100/meta.N) : 0, av.dadas >= av.esperado)}</div>
+        <div><span class="hint">Dinero del mes</span><br><b style="font-size:20px">${S(av.cobrado)}</b> <span class="hint">cobrado</span>
+          <br><span class="hint">${S(av.generado)} generado en atenciones · meta ${meta.imposible ? '—' : S(meta.F)}</span></div>
+      </div>
+      ${veredicto ? `<p style="margin:12px 0 0">${veredicto}</p>` : ''}
+      <ul style="margin:8px 0 0">${lecturaMision}${conOtroPrecio}
+        <li class="hint">Lo que pide la cuenta con el precio que cobras: <b>${necesariaDia} por día</b> (${meta.N} sesiones en ${dias} días de atención).</li></ul>
+    </div>
+
+    <h3>¿Cuánto debo facturar cada mes?</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px">${tarjetas}</div>
+
+    <h3 style="margin-top:22px">Cuentas del mes, paso a paso</h3>
+    <div class="card" style="overflow:auto">${pasoAPaso}</div>
+
+    ${costoSinComprobante > 0 ? `<div class="card" style="border-left:4px solid #D8A854">
+      <b>No tener comprobante te cuesta unos ${S(costoSinComprobante)} al mes</b> (${meta.N - ideal.N} sesiones más).
+      <p class="hint" style="margin:4px 0 0">Lo del centro sin recibo (${esc(gastosDe('sinComprobante').map(g => g.nombre.toLowerCase()).join(', '))})
+        no lo puede descontar la empresa, así que sale de tu cuenta personal después de pagar la renta y la retención.
+        Con el recibo del alquiler (Formulario 1683 de SUNAT) y la luz a nombre de la empresa, la meta bajaría a ${S(ideal.F)}.
+        Pregúntale a tu contadora cuánto le toca pagar al dueño del local por emitir ese recibo.</p></div>` : ''}
+
+    <h3 style="margin-top:22px">¿Cuánto va a cada cuenta? <span class="hint" style="font-weight:normal">con ${esc(m.escenarios[iMeta].nombre.toLowerCase())}</span></h3>
+    ${reparto}
+    <div class="card" style="margin-top:14px;background:var(--surface-alt)">
+      <b>Reglas para no mezclar las cuentas</b>
+      <ol style="margin:6px 0 0">
+        <li>Cada venta entra a la cuenta de la empresa, con boleta o factura.</li>
+        <li>Los colegios y los gastos de casa se pagan solo desde tu cuenta personal.</li>
+        <li>Define con tu contadora si el pase a tu cuenta va como sueldo o como dividendo.</li>
+        <li>Pide el recibo del alquiler (Formulario 1683) para pasarlo a la empresa.</li>
+      </ol></div>
+
+    <h3 style="margin-top:22px">Rendimiento del equipo este mes</h3>
+    <div class="card" style="overflow:auto">${equipo}
+      <p class="hint" style="margin:8px 0 0">Cuenta solo atenciones <b>completadas</b> en MAGUSA; una cita agendada todavía no es trabajo hecho.
+        «Días hábiles» son de lunes a sábado: van ${av.habHoy} de ${av.habMes}.</p></div>
+
+    <h3 style="margin-top:22px">Lo que hay que cubrir cada mes</h3>
+    <div class="row" style="gap:14px;align-items:stretch">${editorGastos}</div>
+    <p class="hint">La casilla de cada gasto dice si se suma a la meta. Los opcionales (publicidad, limpieza…) vienen sin marcar.</p>
+
+    <div class="card" style="margin-top:14px">
+      <button class="btn small secondary" onclick="metaAjustesAbiertos=!metaAjustesAbiertos; renderPanel();">${metaAjustesAbiertos ? '▾' : '▸'} Precios, pago a psicólogas e impuestos</button>
+      ${metaAjustesAbiertos ? `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px">
+        ${m.escenarios.map((e, i) => `<div class="field"><label>${esc(e.nombre)}</label>
+          <div style="display:flex;gap:6px"><input type="number" value="${e.presencial}" title="Presencial" onchange="metaPrecio(${i}, 'presencial', this.value)">
+          <input type="number" value="${e.virtual}" title="Virtual" onchange="metaPrecio(${i}, 'virtual', this.value)"></div>
+          <span class="hint">presencial · virtual</span></div>`).join('')}
+        ${num('pagoPresencial', 'Pago a psicóloga, presencial')}
+        ${num('pagoVirtual', 'Pago a psicóloga, virtual')}
+        ${num('presencialPct', '% de sesiones presenciales')}
+        ${num('diasAlMes', 'Días de atención al mes')}
+        ${num('misionMin', 'Misión diaria: mínimo')}
+        ${num('misionMax', 'Misión diaria: ideal')}
+        ${num('igv', 'IGV %')}
+        ${num('renta', 'Impuesto a la renta %')}
+        ${num('dividendo', 'Retención al retirar %')}
+        <div class="field"><label><input type="checkbox" style="width:auto" ${m.igvIncluido ? 'checked' : ''}
+          onchange="metaCambiar('igvIncluido', this.checked)"> El precio incluye IGV</label></div>
+      </div>` : ''}
+    </div>
+    <p class="hint" style="margin-top:10px"><b>Supuestos:</b> ${m.presencialPct} de cada 100 sesiones son presenciales; ${dias} días de atención al mes;
+      ${m.igvIncluido ? 'precios con IGV incluido' : 'precios sin IGV'}. Renta ${m.renta} % (Régimen MYPE, hasta 15 UIT de ganancia al año) y
+      ${m.dividendo} % al retirar la ganancia como dividendo. Los gastos de la empresa necesitan comprobante. Confirma los impuestos con tu contadora.</p>`;
+}
+
+function metaCambiar(campo, valor){ const m = metaDelCentro(); if(!m) return; m[campo] = valor; guardarMeta(); }
+function metaPrecio(i, campo, valor){ const m = metaDelCentro(); if(!m || !m.escenarios[i]) return; m.escenarios[i][campo] = Number(valor)||0; guardarMeta(); }
+function metaGasto(i, campo, valor){
+  const m = metaDelCentro(); if(!m || !m.gastos[i]) return;
+  m.gastos[i][campo] = campo === 'monto' ? (Number(valor)||0) : valor;
+  guardarMeta();
+}
+function metaAgregarGasto(tipo){
+  const m = metaDelCentro(); if(!m) return;
+  const nombre = prompt('¿Qué gasto es?', ''); if(!nombre) return;
+  const monto = Number(prompt('¿Cuánto es al mes? (S/)', '') || 0);
+  m.gastos.push({nombre: nombre.trim(), monto, tipo, incluir:true}); guardarMeta();
+}
+function metaQuitarGasto(i){
+  const m = metaDelCentro(); if(!m || !m.gastos[i]) return;
+  if(!confirm('¿Quitar «' + m.gastos[i].nombre + '» de la meta?')) return;
+  m.gastos.splice(i, 1); guardarMeta();
+}
+
 function viewIdeas(){
   const rows = DB.products.map(pr=>{
     const margin = (Number(pr.price||0)-Number(pr.cost||0));
@@ -34133,7 +34817,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-20q · guardar cada sesión';
+const PANEL_VERSION = 'v2026-12-26b · meta del mes y misión diaria';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

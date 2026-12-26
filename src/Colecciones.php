@@ -65,6 +65,8 @@ final class Colecciones
         'atencionesExternas',
         // El alquiler de sillas (db/49) no depende de nada del centro.
         'alquilerSillas',
+        // La meta del mes de administración (lleva gastos de casa): documento privado.
+        'metaDelCentro',
     ];
 
     /**
@@ -135,6 +137,9 @@ final class Colecciones
      */
     private const FINANZAS_PRIVADAS = [
         'prestamos', 'recaudaciones', 'juntas', 'categoriasPersonales',
+        // La meta del mes: precios, impuestos y gastos —incluidos los colegios
+        // de los hijos de Luis—. Solo administración.
+        'metaDelCentro',
     ];
 
     /** Permiso que exige una sección, o null si basta con haber entrado. */
@@ -171,7 +176,7 @@ final class Colecciones
         }
 
         // Colecciones privadas que se guardan como documento (ver Documento.php).
-        if (in_array($clave, ['prestamos', 'recaudaciones', 'juntas', 'categoriasPersonales'], true)) {
+        if (in_array($clave, ['prestamos', 'recaudaciones', 'juntas', 'categoriasPersonales', 'metaDelCentro'], true)) {
             return new Documento($clave);
         }
 

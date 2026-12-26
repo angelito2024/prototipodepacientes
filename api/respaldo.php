@@ -36,6 +36,47 @@ if (!Auth::puede('backup.exportar')) {
  * Eso es peor que no avisar: una alarma que miente se aprende a ignorar.
  */
 $raiz    = dirname(__DIR__);
+
+/* En la web no hay carpeta `respaldo`: allá la copia no la hace el
+ * servidor sino la PC del centro, que cada noche baja la base por
+ * api/respaldo_web.php, la guarda cifrada en OneDrive y deja escrito
+ * aquí cuándo. Sin esto la web decía «Sin copias de la base» para
+ * siempre, y una alarma que nunca se apaga se aprende a ignorar. */
+// No basta con mirar si existe la carpeta `respaldo`: en la web también
+// existe (vino vacía con la instalación, solo con su .htaccess) y el aviso
+// se quedaba buscando copias locales que allá nunca hay. Lo que distingue
+// a la PC del centro es el script que hace las copias.
+if (!is_file($raiz . '/respaldo/respaldar.ps1') && !is_file(dirname($raiz) . '/prototipodepacientes/respaldo/respaldar.ps1')) {
+    $p = null;
+    try {
+        $v = Centro\Database::valor("SELECT valor FROM integraciones WHERE clave = 'respaldo_web_estado'");
+        $p = $v ? json_decode((string) $v, true) : null;
+    } catch (\Throwable $e) {
+        $p = null;
+    }
+    $copia = null;
+    $fueraW = null;
+    if (is_array($p) && !empty($p['c'])) {
+        $t = strtotime((string) $p['c']);
+        $dias = $t === false ? 99 : (int) floor((time() - $t) / 86400);
+        $copia = ['archivo' => 'web_' . str_replace([' ', ':'], ['_', ''], (string) $p['c']) . '.sql.gz',
+                  'cuando' => (string) $p['c'], 'dias' => $dias, 'mb' => (float) ($p['m'] ?? 0),
+                  'cuantas' => (int) ($p['n'] ?? 0)];
+        if (!empty($p['f'])) {
+            $fueraW = $copia + ['donde' => 'OneDrive'];
+        }
+    }
+    Http::ok([
+        'web'        => true,
+        'local'      => $copia,
+        'fuera'      => $fueraW,
+        'corrioEn'   => $copia['cuando'] ?? null,
+        'problema'   => (is_array($p) && !empty($p['p'])) ? (string) $p['p'] : null,
+        'tieneClave' => true,
+        'fallas'     => [],
+        'adjuntos'   => is_array($p) ? ['cuantos' => (int) ($p['a'] ?? 0), 'mb' => (float) ($p['am'] ?? 0), 'fuera' => !empty($p['f'])] : null,
+    ]);
+}
 $carpeta = is_dir($raiz . '/respaldo')
     ? $raiz . '/respaldo'
     : dirname($raiz) . '/prototipodepacientes/respaldo';

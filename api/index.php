@@ -204,6 +204,19 @@ try {
             }
             Http::ok($r);
 
+        /* Cuántas veces entró cada persona y qué hizo. Es de quien
+           administra el equipo: saber cuándo entró alguien y qué historias
+           abrió es información sobre esa persona, no del centro. */
+        case 'actividad_usuarios':
+            Auth::exigir();
+            if (!Auth::puede('usuarios.editar')) {
+                Http::error('Solo quien administra el equipo puede ver esto.', 403);
+            }
+            if (isset($_GET['id'])) {
+                Http::ok(['movimientos' => \Centro\Repos\Usuarios::movimientos((int) $_GET['id'])]);
+            }
+            Http::ok(['actividad' => \Centro\Repos\Usuarios::actividad()]);
+
         case 'roles':
             Auth::exigir();
             Http::ok(['roles' => \Centro\Repos\Usuarios::roles()]);
@@ -1132,6 +1145,14 @@ function manejarColeccion(): never
     Database::transaccion(static function () use ($repo, $cuerpo): void {
         $repo->guardar($cuerpo['value']);
     });
+
+    // Qué hizo cada quien: es lo que responde «¿para qué entró?» en su
+    // ventana de acceso. Solo lo que se guardó bien.
+    if (Auth::usuarioId() !== null) {
+        Auth::auditar('GUARDADO', Auth::usuarioId(), str_starts_with($clave, 'historia_')
+            ? ['coleccion' => 'historia', 'paciente' => substr($clave, strlen('historia_'))]
+            : ['coleccion' => $clave], 'usuarios');
+    }
 
     Http::ok(['version' => $repo->version()]);
 }

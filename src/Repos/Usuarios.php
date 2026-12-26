@@ -432,32 +432,130 @@ final class Usuarios extends Repositorio
         // se aceptaba solo 'rol' en singular, así que cambiar el rol desde
         // la pantalla no cambiaba nada: el aviso decía que sí y la persona
         // seguía con los permisos de antes. Se aceptan las dos formas.
-        $rolPedido = (string) ($datos['rol'] ?? '');
-        if ($rolPedido === '' && !empty($datos['roles']) && is_array($datos['roles'])) {
-            $rolPedido = (string) reset($datos['roles']);
+        // Los perfiles se SUMAN (cuando la de caja sale de vacaciones, a
+        // admisión se le agrega caja y ve las dos cosas): el panel manda la
+        // lista entera en 'roles'. Antes se guardaba solo el primero, así que
+        // marcar dos perfiles dejaba uno sin avisar. 'rol' en singular se
+        // sigue aceptando para pantallas viejas.
+        $pedidos = [];
+        if (!empty($datos['roles']) && is_array($datos['roles'])) {
+            $pedidos = array_values(array_unique(array_filter(array_map('strval', $datos['roles']))));
+        } elseif (($datos['rol'] ?? '') !== '') {
+            $pedidos = [(string) $datos['rol']];
         }
 
-        if ($rolPedido !== '') {
-            $rolId = Database::valor('SELECT id FROM roles WHERE clave = ?', [$rolPedido]);
-            if ($rolId === null) {
-                throw new RuntimeException('Ese rol no existe.');
+        if ($pedidos) {
+            $ids = [];
+            foreach ($pedidos as $clave) {
+                $rolId = Database::valor('SELECT id FROM roles WHERE clave = ?', [$clave]);
+                if ($rolId === null) {
+                    throw new RuntimeException('Ese perfil no existe: ' . $clave . '.');
+                }
+                $ids[$clave] = (int) $rolId;
             }
-            if ($id === $yo && $rolPedido !== 'admin') {
-                throw new RuntimeException(
-                    'No puedes quitarte a ti mismo el rol de administrador. '
-                    . 'Pídeselo a otro administrador.'
-                );
+            $actuales = array_column(Database::todos(
+                'SELECT r.clave FROM usuario_roles ur JOIN roles r ON r.id = ur.rol_id WHERE ur.usuario_id = ?', [$id]
+            ), 'clave');
+            sort($actuales); $comparar = array_keys($ids); sort($comparar);
+            if ($actuales !== $comparar) {
+                if ($id === $yo && !isset($ids['admin'])) {
+                    throw new RuntimeException(
+                        'No puedes quitarte a ti mismo el perfil de administrador. '
+                        . 'Pídeselo a otro administrador.'
+                    );
+                }
+                if (!isset($ids['admin'])) {
+                    self::exigirOtroAdministrador($id);
+                }
+                Database::query('DELETE FROM usuario_roles WHERE usuario_id = ?', [$id]);
+                foreach ($ids as $rolId) {
+                    Database::query('INSERT INTO usuario_roles (usuario_id, rol_id) VALUES (?,?)', [$id, $rolId]);
+                }
             }
-            if ($rolPedido !== 'admin') {
-                self::exigirOtroAdministrador($id);
-            }
-            Database::query('DELETE FROM usuario_roles WHERE usuario_id = ?', [$id]);
-            Database::query('INSERT INTO usuario_roles (usuario_id, rol_id) VALUES (?,?)',
-                [$id, (int) $rolId]);
         }
-
         Auth::auditar('EDITAR_USUARIO', $yo,
             ['usuario' => $fila['usuario'], 'cambios' => array_keys($datos)], 'usuarios');
+    }
+
+
+    /**
+     * Cuántas veces entró cada cuenta, cuándo fue la última, y qué hizo.
+     *
+     * Sale de `auditoria` (LOGIN, HISTORIA_ABIERTA, GUARDADO) y de la
+     * historia clínica (notas escritas y firmadas por esa persona). Los
+     * PERMISO_DENEGADO no se cuentan: los produce el propio panel al pedir
+     * secciones que ese perfil no ve, y mostrarlos como «intentos» haría
+     * parecer sospechoso a alguien que no hizo nada.
+     *
+     * @return array<int, array<string, mixed>>  por id de usuario
+     */
+    public static function actividad(): array
+    {
+        $r = [];
+        $de = static function (int $id) use (&$r): array {
+            return $r[$id] ?? ['entradas' => 0, 'entradasMes' => 0, 'ultimaEntrada' => null,
+                'ultimoMovimiento' => null, 'historiasAbiertas' => 0, 'pacientesVistos' => 0,
+                'guardados' => [], 'notas' => 0, 'notasFirmadas' => 0, 'fallidosMes' => 0];
+        };
+        foreach (Database::todos(
+            "SELECT usuario_id, COUNT(*) n, SUM(creado_en >= NOW() - INTERVAL 30 DAY) mes, MAX(creado_en) ultima
+               FROM auditoria
+              WHERE accion = 'LOGIN' AND usuario_id IS NOT NULL
+                AND JSON_UNQUOTE(JSON_EXTRACT(datos_despues, '$.resultado')) = 'ok'
+              GROUP BY usuario_id") as $f) {
+            $x = $de((int) $f['usuario_id']);
+            $x['entradas'] = (int) $f['n']; $x['entradasMes'] = (int) $f['mes']; $x['ultimaEntrada'] = $f['ultima'];
+            $r[(int) $f['usuario_id']] = $x;
+        }
+        foreach (Database::todos(
+            "SELECT usuario_id, MAX(creado_en) ultimo FROM auditoria
+              WHERE usuario_id IS NOT NULL AND accion <> 'PERMISO_DENEGADO' GROUP BY usuario_id") as $f) {
+            $x = $de((int) $f['usuario_id']); $x['ultimoMovimiento'] = $f['ultimo']; $r[(int) $f['usuario_id']] = $x;
+        }
+        foreach (Database::todos(
+            "SELECT usuario_id, COUNT(*) n,
+                    COUNT(DISTINCT JSON_UNQUOTE(JSON_EXTRACT(datos_despues, '$.paciente'))) p
+               FROM auditoria WHERE accion = 'HISTORIA_ABIERTA' AND usuario_id IS NOT NULL
+              GROUP BY usuario_id") as $f) {
+            $x = $de((int) $f['usuario_id']);
+            $x['historiasAbiertas'] = (int) $f['n']; $x['pacientesVistos'] = (int) $f['p'];
+            $r[(int) $f['usuario_id']] = $x;
+        }
+        foreach (Database::todos(
+            "SELECT usuario_id, JSON_UNQUOTE(JSON_EXTRACT(datos_despues, '$.coleccion')) c, COUNT(*) n
+               FROM auditoria WHERE accion = 'GUARDADO' AND usuario_id IS NOT NULL
+              GROUP BY usuario_id, c") as $f) {
+            $x = $de((int) $f['usuario_id']); $x['guardados'][(string) $f['c']] = (int) $f['n'];
+            $r[(int) $f['usuario_id']] = $x;
+        }
+        foreach (Database::todos(
+            "SELECT u.id, COUNT(e.id) n, SUM(e.firmado_en IS NOT NULL) f
+               FROM usuarios u JOIN hc_evoluciones e ON e.profesional_id = u.persona_id
+              GROUP BY u.id") as $f) {
+            $x = $de((int) $f['id']); $x['notas'] = (int) $f['n']; $x['notasFirmadas'] = (int) $f['f'];
+            $r[(int) $f['id']] = $x;
+        }
+        foreach (Database::todos(
+            "SELECT u.id, COUNT(*) n FROM auditoria a
+               JOIN usuarios u ON u.usuario = JSON_UNQUOTE(JSON_EXTRACT(a.datos_despues, '$.usuario'))
+              WHERE a.accion = 'LOGIN' AND a.usuario_id IS NULL AND a.creado_en >= NOW() - INTERVAL 30 DAY
+              GROUP BY u.id") as $f) {
+            $x = $de((int) $f['id']); $x['fallidosMes'] = (int) $f['n']; $r[(int) $f['id']] = $x;
+        }
+        return $r;
+    }
+
+    /** Lo último que hizo una cuenta, de lo más nuevo a lo más viejo. */
+    public static function movimientos(int $id, int $cuantos = 30): array
+    {
+        return array_map(static fn(array $f): array => [
+            'accion' => $f['accion'],
+            'cuando' => $f['creado_en'],
+            'datos'  => $f['datos_despues'] ? json_decode((string) $f['datos_despues'], true) : null,
+        ], Database::todos(
+            "SELECT accion, creado_en, datos_despues FROM auditoria
+              WHERE usuario_id = ? AND accion <> 'PERMISO_DENEGADO'
+              ORDER BY creado_en DESC, id DESC LIMIT " . max(1, min(100, $cuantos)), [$id]));
     }
 
     /** Le pone una contraseña nueva a alguien que olvidó la suya. */
