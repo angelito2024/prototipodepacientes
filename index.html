@@ -2610,7 +2610,7 @@ function defaultHistoria(patientId){
     fechaNacimiento:'', lugarNacimiento:'', gradoInstruccion:'', gradoInstruccionOtro:'', ocupacion:'', conQuienVive:'', informante:'',
     motivoConsulta:'', anamnesis:'',
     antecedentesPersonales:'', antecedentesFamiliares:'', antecedentesSociales:'',
-    examenMental:{orientacion:'', apariencia:'', afecto:'Eutímico', juicio:'Conservado', riesgo:'Sin riesgo evidente'},
+    examenMental:{orientacion:'', apariencia:'', afecto:'', juicio:'', riesgo:'Sin riesgo evidente'},
     pruebas:[], diagnosticos:[], impresionDiagnostica:'', planTratamiento:'',
     evolucion:[], attachments:[], episodios:[], fechaInicioEpisodioActual:'', updatedAt:'',
     informeTexto:'', informeEstado:'Borrador', informeFirmante:'', informeFechaFirma:''
@@ -3356,9 +3356,8 @@ function esAdministrador(){
 
 /* Las pestañas que este usuario sí puede usar. */
 function tabsPermitidas(lista){
-  // Mensajes del día es una tarea del centro, no de la consulta: la
-  // profesional ve solo lo que le toca a su trabajo.
-  const soloLoSuyo = soyProfesionalDeAtencion();
+  // Mensajes del día: la profesional también los ve, solo de sus pacientes
+  // (son los únicos que le llegan) y sin el equipo.
   return lista.filter(t => t.id === 'miFicha'
     ? soyProfesionalConCuenta()
     : t.id === 'otroConsultorio' ? (puedoUsarOtroConsultorio() || puedoVerExternasDelEquipo())
@@ -3366,7 +3365,7 @@ function tabsPermitidas(lista){
     : t.id === 'sillas' ? puedoUsarSillas()
     // Las estadísticas son del centro entero: solo quien lo ve entero.
     : t.id === 'estadisticas' ? puedoVerEstadisticas()
-    : (soloLoSuyo && t.id === 'mensajes') ? false
+
     : puedo(PERMISO_DE_PESTANA[t.id]));
 }
 
@@ -3521,18 +3520,36 @@ function fraseDelDia(lista, id, iso){
   return lista[(diaDelAnio(iso) + numeroDeLaPersona(id)) % lista.length];
 }
 
+/* Buenos días / tardes / noches según la hora en que se manda. Un mensaje
+   preparado para otro día dice «Buenos días»: no se sabe a qué hora saldrá. */
+function saludoDeMensaje(iso){
+  return !iso || iso === fechaLocalISO() ? saludoDelDia() : 'Buenos días';
+}
+/* Cumpleaños: corto y cálido; al menor se le saluda por medio de su familia. */
+function mensajeDeCumpleanos(p){
+  const centro = centroParaMensaje();
+  if(p.isMinor){
+    return `${saludoDelDia()}, ${nombreDePila(p.guardianName||'') || 'familia'} 🎉\n\n`
+      + `Hoy ${nombreDePila(p.name)} está de cumpleaños y desde ${centro} queremos desearle un día muy feliz, `
+      + `rodeado de cariño. Gracias por dejarnos acompañarlos en su crecimiento. 🎂💙`;
+  }
+  return `${saludoDelDia()}, ${nombreDePila(p.name)} 🎉\n\n`
+    + `¡Feliz cumpleaños! Todo el equipo de ${centro} te desea un día lleno de cosas buenas `
+    + `y un año en el que sigas cuidándote como lo vienes haciendo. 🎂💙`;
+}
+
 function mensajeDelDiaPaciente(p, iso){
-  const centro = (DB.centerInfo||{}).name || 'Centro Psicológico MAGUSA';
+  const centro = centroParaMensaje();
   const fecha = fechaDelMensaje(iso);
   const tema = TEMA_DEL_MES[Number(iso.slice(5,7)) - 1];
   const pie = `\n\n💙 ${centro}\n(Si prefiere no recibir estos mensajes, respóndanos «no» y dejamos de enviarlos.)`;
   if(p.isMinor){
     const nino = nombreDePila(p.name);
-    return `Buenos días, ${nombreDePila(p.guardianName||'') || 'familia'} 🌞\n${fecha}\n\n`
+    return `${saludoDeMensaje(iso)}, ${nombreDePila(p.guardianName||'') || 'familia'} 🌞\n${fecha}\n\n`
       + fraseDelDia(FRASES_FAMILIA, p.id, iso).replace(/\{nino\}/g, nino)
       + `\n\n${tema}` + pie;
   }
-  return `Buenos días, ${nombreDePila(p.name)} 🌞\n${fecha}\n\n`
+  return `${saludoDeMensaje(iso)}, ${nombreDePila(p.name)} 🌞\n${fecha}\n\n`
     + fraseDelDia(FRASES_PACIENTE, p.id, iso) + `\n\n${tema}` + pie;
 }
 
@@ -3541,7 +3558,7 @@ function mensajeDelDiaProfesional(pr, iso){
   const nombre = nombreDePila(pr.name || professionalDisplayName(pr));
   const hoy = (DB.appointments||[]).filter(a => a.professionalId === pr.id && a.date === iso
     && a.status !== 'Cancelada').length;
-  return `Buenos días, ${nombre} 🌻\n${fecha}\n\n`
+  return `${saludoDeMensaje(iso)}, ${nombre} 🌻\n${fecha}\n\n`
     + fraseDelDia(FRASES_PROFESIONAL, pr.id, iso)
     + (hoy ? `\n\nHoy tienes ${hoy} ${hoy===1?'atención':'atenciones'} en agenda. ¡Que te vaya muy bien!` : '')
     + `\n\n— Equipo ${(DB.centerInfo||{}).name || 'MAGUSA'}`;
@@ -3556,6 +3573,13 @@ function enviadosDe(iso){
 function marcarMensajeEnviado(iso, id){
   const s = enviadosDe(iso); s.add(id);
   try{ localStorage.setItem('mensajesDelDia_' + iso, JSON.stringify([...s])); }catch(e){}
+  // El recordatorio de cita queda anotado en la cita, como desde Alertas:
+  // así no vuelve a salir como pendiente en ninguna otra pantalla.
+  if(id.startsWith('c:')){
+    const citaId = id.split(':')[1];
+    DB.appointments = DB.appointments.map(a => a.id === citaId ? {...a, reminderSent: true} : a);
+    setTimeout(() => setColl('appointments', DB.appointments), 80);
+  }
   // Un instante después: el clic es sobre el enlace de WhatsApp, y si la
   // pantalla se redibuja en el mismo momento el enlace desaparece antes
   // de abrirse.
@@ -3599,6 +3623,52 @@ function mensajesDelDia(iso){
             rol: p.isMinor ? `a ${destino ? destino.name : 'su apoderado'}` : 'paciente',
             telefono, texto, wa: waLink(telefono, texto)};
   });
+  const enviados = enviadosDe(iso);
+  const esHoy = iso === fechaLocalISO();
+  // 🗓 Recordatorios de cita (de hoy a dos días). Uno por cada persona que
+  // recibe el aviso: si los dos apoderados son adultos, van los dos.
+  const citas = !esHoy ? [] : citasPorRecordar().filter(a =>
+      !a.reminderSent || [...enviados].some(x => x.startsWith('c:' + a.id + ':')))
+    .sort((x,y) => (x.date+x.time).localeCompare(y.date+y.time))
+    .flatMap(a => {
+      const p = DB.patients.find(x => x.id === a.patientId);
+      if(!p) return [];
+      const prof = DB.professionals.find(x => x.id === a.professionalId);
+      return reminderRecipients(p).filter(r => r.notify && r.phone).map(r => {
+        const texto = reminderMessageFor(p, r, a, prof);
+        return {id: `c:${a.id}:${r.key}`, grupo: 'citas', nombre: p.name,
+                rol: `cita ${a.date === iso ? 'hoy' : fmtFechaCorta(a.date)} ${a.time||''} · a ${r.name}`,
+                telefono: r.phone, texto, wa: waLink(r.phone, texto)};
+      });
+    });
+  // 💰 Cobros: quien debe sesiones ya dadas, y a quien le falta abonar del
+  // paquete solo si viene en los próximos días (no todos los días a todos).
+  const cobros = !esHoy || !veoCobros() ? [] : (DB.patients||[]).filter(p => p.active !== false && !esAcompanante(p) && !esCitado(p))
+    .map(p => {
+      const deuda = deudaVencida(p);
+      const saldo = patientBalance(p).saldo;
+      const prox = (DB.appointments||[]).filter(a => a.patientId === p.id && !a.ajena && a.date >= iso
+          && !['Cancelada','Completada','No asistió'].includes(a.status))
+        .sort((x,y) => (x.date+x.time).localeCompare(y.date+y.time))[0];
+      if(!(deuda > 0) && !(saldo > 0 && prox && daysUntil(prox.date) <= 3)) return null;
+      const destino = reminderRecipients(p).find(r => r.notify && r.phone);
+      const telefono = destino ? destino.phone : '';
+      const texto = deuda > 0 ? mensajeDeSaldoCortes(p, deuda, prox) : mensajeDeSaldoDelPaquete(p, saldo);
+      return {id: 'd:' + p.id, grupo: 'cobros', nombre: p.name,
+              rol: deuda > 0 ? `debe ${fmtMoney(deuda)}` : `saldo del paquete ${fmtMoney(saldo)}`,
+              telefono, texto, wa: waLink(telefono, texto)};
+    }).filter(Boolean);
+  // 🎂 Cumpleaños de hoy.
+  const md = iso.slice(5);
+  const cumple = (DB.patients||[]).filter(p => p.active !== false && p.birthday && String(p.birthday).slice(-5) === md)
+    .map(p => {
+      const destino = reminderRecipients(p).find(r => r.notify && r.phone);
+      const telefono = destino ? destino.phone : '';
+      const texto = mensajeDeCumpleanos(p);
+      return {id: 'b:' + p.id, grupo: 'cumple', nombre: p.name,
+              rol: p.isMinor ? `a ${destino ? destino.name : 'su apoderado'}` : 'paciente',
+              telefono, texto, wa: waLink(telefono, texto)};
+    });
   const equipo = puedo('ver.todo')
     ? (DB.professionals||[]).filter(p => p.active !== false).map(pr => {
         const texto = mensajeDelDiaProfesional(pr, iso);
@@ -3606,7 +3676,8 @@ function mensajesDelDia(iso){
                 rol: 'profesional', telefono: pr.phone || '', texto, wa: waLink(pr.phone || '', texto)};
       })
     : [];
-  return {pacientes, equipo, todos: [...pacientes, ...equipo]};
+  return {pacientes, equipo, citas, cobros, cumple,
+          todos: [...citas, ...cobros, ...cumple, ...pacientes, ...equipo]};
 }
 
 /* ---- Envío rápido -----------------------------------------------------
@@ -3667,7 +3738,11 @@ function tarjetaDeEnvioRapido(iso, lista, enviados){
 function viewMensajesDelDia(){
   const iso = fechaDeMensajes || fechaLocalISO();
   const enviados = enviadosDe(iso);
-  const {pacientes, equipo, todos} = mensajesDelDia(iso);
+  const {pacientes, equipo, citas, cobros, cumple, todos} = mensajesDelDia(iso);
+  const bloque = (titulo, ayuda, lista) => !lista.length ? '' : `<div class="card"><h3 style="margin-top:0">${titulo} (${lista.length})</h3>
+      <p class="hint" style="margin-top:-4px">${ayuda}</p>
+      <div class="tablewrap"><table><tr><th>Para</th><th>Mensaje</th><th></th></tr>${lista.map(m =>
+        filaDeMensaje(m.id, m.nombre, m.rol, m.telefono, m.texto, iso, enviados)).join('')}</table></div></div>`;
   const fila = m => filaDeMensaje(m.id, m.nombre, m.rol, m.telefono, m.texto, iso, enviados);
   const filasP = pacientes.map(fila).join('');
   const filasE = equipo.map(fila).join('');
@@ -3679,9 +3754,10 @@ function viewMensajesDelDia(){
   return `<div class="sectiontitle"><h2>Mensajes del día</h2>
       <input type="date" value="${iso}" style="width:auto"
         onchange="fechaDeMensajes=this.value; envioRapido=null; renderPanel()"></div>
-    <p class="hint" style="margin-top:-6px">Un mensaje de ánimo distinto cada día para cada
-      persona, con la fecha. Cada uno va personalizado con su nombre. Puedes mandarlos de a
-      uno con su botón, o todos seguidos con el <b>envío rápido</b>.</p>
+    <p class="hint" style="margin-top:-6px">Todo lo que toca mandar hoy, ya redactado y con el
+      saludo según la hora: recordatorios de cita, cobros, cumpleaños y el mensaje de ánimo. Puedes
+      mandarlos de a uno con su botón, o todos seguidos con el <b>envío rápido</b>. WhatsApp no deja
+      enviarlos solos sin su servicio pagado para empresas: cada uno es un toque.</p>
     ${envioRapido ? tarjetaDeEnvioRapido(iso, todos, enviados) : ''}
     <div class="kpi-grid">
       <div class="kpi ${hechos >= total && total ? 'ok' : 'warn'}"><div class="num">${hechos} / ${total}</div>
@@ -3690,7 +3766,10 @@ function viewMensajesDelDia(){
     ${!envioRapido && porEnviar ? `<div style="margin:10px 0 14px">
       <button class="btn" onclick="iniciarEnvioRapido()">🚀 Envío rápido a todos (${porEnviar} por enviar)</button>
       <span class="hint" style="margin-left:8px">Va de uno en uno sin que tengas que buscar a nadie.</span></div>` : ''}
-    <div class="card"><h3 style="margin-top:0">Pacientes (${pacientes.length})</h3>
+    ${bloque('🗓 Recordatorios de cita', 'Citas de hoy a dos días. Al enviarlo queda marcado en la cita.', citas)}
+    ${bloque('💰 Recordatorios de pago', 'Quien debe sesiones ya recibidas, y a quien le falta abonar del paquete y viene en los próximos días. El mensaje es amable: no dice «deuda».', cobros)}
+    ${bloque('🎂 Cumpleaños de hoy', 'Un saludo corto. Al menor se le saluda por medio de su familia.', cumple)}
+    <div class="card"><h3 style="margin-top:0">🌞 Mensaje de ánimo · Pacientes (${pacientes.length})</h3>
       <p class="hint" style="margin-top:-4px">Los que vinieron en los últimos 60 días o tienen
         cita por delante. A un menor se le escribe a su apoderado.</p>
       ${filasP ? `<div class="tablewrap"><table><tr><th>Para</th><th>Mensaje</th><th></th></tr>${filasP}</table></div>`
@@ -5032,7 +5111,9 @@ function textoDelPlan(pl){
     : pl.tipo === 'Paquete'
     ? `Paquete de ${ses || 'sesiones'}${Number(pl.precio) > 0 ? ' por ' + fmtMoney(pl.precio) : ''}`
     : `Sesiones sueltas${ses ? ` (unas ${ses})` : ''}${Number(pl.precio) > 0 ? ' a ' + fmtMoney(pl.precio) + ' c/u' : ''}`;
-  return `${que} · ${pl.concepto}${pl.frecuencia ? ' · ' + pl.frecuencia : ''}`;
+  const consulta = pl.tipo !== 'Paquete' || pl.consultaAparte === null || pl.consultaAparte === undefined ? ''
+    : pl.consultaAparte ? ' · la consulta se pagó aparte' : ' · la consulta es la 1ª sesión';
+  return `${que} · ${pl.concepto}${pl.frecuencia ? ' · ' + pl.frecuencia : ''}${consulta}`;
 }
 function irAPlanes(filtro){
   filtroPlanes = filtro || '';
@@ -5040,6 +5121,43 @@ function irAPlanes(filtro){
 }
 
 /* ---------- La profesional sugiere ---------- */
+/* La primera consulta del paciente que todavía no está dentro de un paquete:
+   la última cita de tipo Consulta, atendida o por atender, sin paquete en
+   curso. Con ella se pregunta si es la 1ª sesión del paquete o si se pagó
+   aparte. Null si ya tiene paquete o nunca tuvo consulta. */
+function consultaSinPaquete(p){
+  if(!p || esAcompanante(p)) return null;
+  if(p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0) return null;
+  const c = (DB.appointments||[]).filter(a => a.patientId === p.id && !a.ajena
+      && (a.tipoSesion||'') === 'Consulta' && !['Cancelada','No asistió'].includes(a.status))
+    .sort((x,y) => ((y.date||'')+(y.time||'')).localeCompare((x.date||'')+(x.time||'')))[0];
+  if(!c) return null;
+  const pagado = veoCobros() ? pagosDeCita(c.id).reduce((s,pm) => s + Number(pm.amount||0), 0) : null;
+  return {cita: c, pagado};
+}
+function diaSiguiente(iso){
+  const [a,m,d] = String(iso).split('-').map(Number);
+  return fechaLocalISO(new Date(a, m-1, d+1));
+}
+/* El resumen que se lee antes de enviar: cuántas atenciones son en total y
+   qué pasa con lo que ya pagó por la consulta. */
+function pintarResumenDeConsulta(){
+  const box = document.getElementById('sp_resumen');
+  if(!box) return;
+  const el = document.querySelector('input[name="sp_consulta"]:checked');
+  const n = parseInt((document.getElementById('sp_sesiones')||{}).value, 10) || 0;
+  const precio = Number((document.getElementById('sp_precio')||{}).value) || 0;
+  const pag = Number(box.dataset.pagado || 0);
+  if(!el){ box.innerHTML = '<span style="color:var(--alert)">Elige una de las dos.</span>'; return; }
+  const ses = n ? sesionesDeTexto(n) : 'las sesiones';
+  box.innerHTML = el.value === 'dentro'
+    ? `En total: <b>${ses}</b>, contando la consulta como la primera.`
+      + (precio && pag ? ` Ya pagó ${fmtMoney(pag)} de la consulta: del paquete le faltan <b>${fmtMoney(Math.max(0, precio - pag))}</b>.` : '')
+    : `En total: <b>1 consulta + ${ses} = ${n ? n + 1 : '…'} atenciones</b>. La consulta queda pagada aparte`
+      + (pag ? ` (${fmtMoney(pag)})` : '') + ` y el paquete empieza en la siguiente sesión`
+      + (precio ? `: ${fmtMoney(precio)} por el paquete.` : '.');
+}
+
 function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
   const p = DB.patients.find(x => x.id === pacienteId);
   if(!p) return;
@@ -5049,6 +5167,9 @@ function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
   const titulares = DB.patients.filter(x => x.id !== p.id && x.active !== false && !esAcompanante(x)
     && x.billingType !== 'Individual' && Number(x.packageTotal||0) > 0);
   const tarifas = tarifasDeAmbito('paciente');
+  const consulta = consultaSinPaquete(p);
+  const elegida = ya && ya.consultaAparte !== null && ya.consultaAparte !== undefined
+    ? (ya.consultaAparte ? 'aparte' : 'dentro') : '';
   document.getElementById('accesoModal').classList.add('open');
   document.getElementById('accesoContent').innerHTML = `
     <h2 style="margin-top:0">${ya ? `Corregir el plan ${esc(ya.codigo)}` : 'Sugerir un plan'} para ${esc(p.name)}</h2>
@@ -5067,11 +5188,20 @@ function abrirSugerirPlan(pacienteId, citaUid, despuesDeConsulta){
         <select id="sp_titular"><option value="">— elegir —</option>${titulares.map(x=>`<option value="${x.id}" ${x.id===v.titularId?'selected':''}>${esc(x.name)} · ${esc(x.packageConcepto||'paquete')} de ${x.packageTotal} sesiones</option>`).join('')}</select>
         <span class="hint">Sus sesiones descuentan de esa misma bolsa, pero cada sesión queda en <b>su propia</b> historia clínica. La deuda sigue siendo una sola, del titular.</span></div>
       <div class="field spPropio"><label id="sp_sesLbl">${v.tipo==='Sesiones' ? 'Sesiones estimadas (opcional)' : 'Sesiones del paquete'}</label>
-        <input type="number" id="sp_sesiones" min="1" max="200" step="1" value="${esc(v.sesiones ?? '')}" placeholder="Ej: 9"></div>
+        <input type="number" id="sp_sesiones" min="1" max="200" step="1" value="${esc(v.sesiones ?? '')}" placeholder="Ej: 10" oninput="pintarResumenDeConsulta()"></div>
       <div class="field spPropio"><label id="sp_precioLbl">${v.tipo==='Sesiones' ? 'Precio por sesión (S/)' : 'Precio del paquete completo (S/)'}</label>
-        <input type="number" id="sp_precio" min="0" step="0.01" value="${esc(v.precio ?? '')}" placeholder="Ej: 450">
+        <input type="number" id="sp_precio" min="0" step="0.01" value="${esc(v.precio ?? '')}" placeholder="Ej: 450" oninput="pintarResumenDeConsulta()">
         ${tarifas.length ? `<select style="margin-top:4px" onchange="if(this.value) document.getElementById('sp_precio').value = this.value">
           <option value="">Tomar de una tarifa…</option>${tarifas.map(s=>`<option value="${Number(s.price)||''}">${esc(s.name)} · ${esc(String(s.price))}</option>`).join('')}</select>` : ''}</div>
+      ${consulta ? `<div class="field spPaquete" style="grid-column:1/-1">
+        <label>La consulta del ${esc(fmtFechaCorta(consulta.cita.date))}${consulta.pagado ? ` (pagó ${fmtMoney(consulta.pagado)})` : ''}</label>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;margin:4px 0">
+          <input type="radio" name="sp_consulta" value="dentro" data-fecha="${consulta.cita.date}" ${elegida==='dentro'?'checked':''} onchange="pintarResumenDeConsulta()" style="width:auto;min-height:0">
+          <span><b>Es la 1ª sesión del paquete.</b> Se decidió en la consulta: lo que pagó por ella se descuenta del paquete.</span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;margin:4px 0">
+          <input type="radio" name="sp_consulta" value="aparte" data-fecha="${diaSiguiente(consulta.cita.date)}" ${elegida==='aparte'?'checked':''} onchange="pintarResumenDeConsulta()" style="width:auto;min-height:0">
+          <span><b>Se pagó aparte.</b> El paquete son sesiones nuevas, después de la consulta.</span></label>
+        <div id="sp_resumen" class="hint" data-pagado="${consulta.pagado||0}" style="margin-top:4px"></div></div>` : ''}
       <div class="field" style="grid-column:1/-1"><label>¿De qué es?</label>
         <input id="sp_concepto" list="sp_conceptos" autocomplete="off" value="${esc(v.concepto||'')}"
                placeholder="Ej: Terapia individual">
@@ -5098,6 +5228,8 @@ function pintarTipoDePlan(){
   const tipo = (document.getElementById('sp_tipo')||{}).value || 'Paquete';
   document.querySelectorAll('#accesoContent .spPropio').forEach(e => e.style.display = tipo === 'Compartido' ? 'none' : '');
   document.querySelectorAll('#accesoContent .spCompartido').forEach(e => e.style.display = tipo === 'Compartido' ? '' : 'none');
+  document.querySelectorAll('#accesoContent .spPaquete').forEach(e => e.style.display = tipo === 'Paquete' ? '' : 'none');
+  pintarResumenDeConsulta();
   const s = document.getElementById('sp_sesLbl'), pr = document.getElementById('sp_precioLbl');
   if(s) s.textContent = tipo === 'Sesiones' ? 'Sesiones estimadas (opcional)' : 'Sesiones del paquete';
   if(pr) pr.textContent = tipo === 'Sesiones' ? 'Precio por sesión (S/)' : 'Precio del paquete completo (S/)';
@@ -5114,6 +5246,7 @@ async function enviarPlanSugerido(pacienteId, citaUid){
     precio: Number(val('sp_precio')) || 0,
     titularId: val('sp_titular'),
     concepto: val('sp_concepto').trim(),
+    inicio: null, consultaAparte: null,
     frecuencia: val('sp_frecuencia'),
     nota: val('sp_nota').trim(),
   };
@@ -5122,6 +5255,12 @@ async function enviarPlanSugerido(pacienteId, citaUid){
   if(cuerpo.tipo === 'Paquete' && cuerpo.sesiones < 1) return decir('Pon cuántas sesiones tiene el paquete.');
   if(cuerpo.tipo !== 'Compartido' && !(cuerpo.precio > 0)) return decir(cuerpo.tipo === 'Paquete' ? 'Pon el precio del paquete completo.' : 'Pon el precio por sesión.');
   if(cuerpo.tipo === 'Compartido' && !cuerpo.titularId) return decir('Elige de qué paquete va a descontar.');
+  if(cuerpo.tipo === 'Paquete' && document.querySelector('input[name="sp_consulta"]')){
+    const el = document.querySelector('input[name="sp_consulta"]:checked');
+    if(!el) return decir('Di si la consulta es la 1ª sesión del paquete o si se pagó aparte.');
+    cuerpo.consultaAparte = el.value === 'aparte';
+    cuerpo.inicio = el.dataset.fecha;
+  }
   try{
     const r = await fetch(`${API_URL}?accion=sugerir_plan`, {
       method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
@@ -5229,7 +5368,9 @@ function abrirActivarPlan(uid){
       <div class="field" style="grid-column:1/-1"><label>¿De qué es?</label>
         <input id="ap_concepto" value="${esc(pl.concepto||'')}"></div>
       ${esPaquete ? `<div class="field"><label>Desde cuándo cuenta</label>
-        <input type="date" id="ap_desde" value="${todayISO()}"></div>` : ''}
+        <input type="date" id="ap_desde" value="${pl.inicio || todayISO()}">
+        ${pl.consultaAparte === true ? '<span class="hint">La consulta se pagó aparte: el paquete empieza después y la consulta queda en su historial como «Consulta».</span>'
+          : pl.consultaAparte === false ? '<span class="hint">La consulta cuenta como la 1ª sesión: empieza el día de la consulta.</span>' : ''}</div>` : ''}
       <div class="field"><label>Forma de pago acordada</label>
         <select id="ap_forma">
           ${(esPaquete ? ['Al contado','En cuotas','Adelanto y saldo'] : ['Pago por sesión','Al contado'])
@@ -5277,7 +5418,17 @@ async function confirmarActivarPlan(uid){
     const desde = val('ap_desde') || todayISO();
     if(sesiones < 1) return decir('Pon cuántas sesiones tiene el paquete.');
     const enCurso = p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0;
+    const consulta = consultaSinPaquete(p);
     if(enCurso){
+      ok = await cerrarYAbrirPaquete(p.id, {sesiones, precio, desde, concepto});
+    } else if(pl.consultaAparte === true && consulta && desde > consulta.cita.date){
+      // La consulta se pagó aparte: queda como su propio antecedente
+      // («Consulta · 1 sesión») y el paquete arranca después. Si no, el
+      // paquete contaría la consulta como una de sus sesiones y las 10
+      // pagadas serían 9.
+      const valor = Number(consulta.pagado) || Number(p.pricePerSession) || 0;
+      Object.assign(p, {billingType:'Paquete', packageHolderId:'', packageTotal:1, packagePrice: valor,
+        pricePerSession: valor, packageConcepto:'Consulta', sessionsUsed:0, packageStartDate: consulta.cita.date});
       ok = await cerrarYAbrirPaquete(p.id, {sesiones, precio, desde, concepto});
     } else {
       // Sin paquete en curso no hay nada que cerrar: es lo mismo que
@@ -8330,14 +8481,20 @@ async function darCodigoDeAtencion(pacienteId){
 /* El recordatorio de pago. El tema es delicado: el mensaje saluda,
    dice el monto una sola vez, no habla de «deuda» ni de «atraso», ofrece
    conversarlo y no amenaza con nada. Se puede editar antes de enviarlo. */
+/* Cómo firma el centro un mensaje al paciente: el nombre comercial (el que
+   conoce la gente), sin el punto final que deja el «S.A.C.» delante de otro. */
+function centroParaMensaje(){
+  const ci = DB.centerInfo || {};
+  return String((ci.nombreComercial || '').trim() || ci.name || 'Centro Psicológico MAGUSA').replace(/\.+$/, '');
+}
 function mensajeDeSaldoCortes(p, deuda, cita){
   const {greetName, mentionName} = greetingFor(p);
-  const centro = (DB.centerInfo||{}).name || 'Centro Psicológico MAGUSA';
+  const centro = centroParaMensaje();
   const de = mentionName ? ` de ${nombreDePila(mentionName)}` : '';
   const antes = cita && cita.date
     ? `, de ser posible antes de la próxima sesión${de} (${fechaEnPalabras(cita.date)})` : '';
   const medios = String((DB.centerInfo||{}).paymentMethods || '').trim();
-  return `Hola ${nombreDePila(greetName) || ''}, le saludamos con mucho cariño desde ${centro}. 🌱\n\n`
+  return `${saludoDelDia()}, ${nombreDePila(greetName) || ''}. Le saludamos con mucho cariño desde ${centro}. 🌱\n\n`
     + `Le escribimos con todo respeto para recordarle que hay un saldo pendiente de `
     + `${fmtMoney(deuda)} por las sesiones${de} ya realizadas.\n\n`
     + `Para que el proceso continúe sin interrupciones, le agradeceríamos regularizarlo${antes}. `
@@ -8347,8 +8504,23 @@ function mensajeDeSaldoCortes(p, deuda, cita){
     + `\n\nGracias por su confianza. 💙`;
 }
 
-function cuerpoRecordatorioDeSaldo(p, deuda, cita){
-  const texto = mensajeDeSaldoCortes(p, deuda, cita);
+/* Lo que falta abonar del paquete, cuando lo atendido ya está cubierto: no
+   es una deuda y no se le habla como a una. */
+function mensajeDeSaldoDelPaquete(p, saldo){
+  const {greetName, mentionName} = greetingFor(p);
+  const centro = centroParaMensaje();
+  const de = mentionName ? ` de ${nombreDePila(mentionName)}` : '';
+  const medios = String((DB.centerInfo||{}).paymentMethods || '').trim();
+  return `${saludoDelDia()}, ${nombreDePila(greetName) || ''}. Le saludamos con cariño desde ${centro}. 🌱\n\n`
+    + `Le recordamos que del paquete${de} queda un saldo de ${fmtMoney(saldo)}. `
+    + `Puede abonarlo cuando le sea posible, antes de las próximas sesiones; si prefiere hacerlo en partes, `
+    + `respóndanos y lo coordinamos.`
+    + (medios ? `\n\nMedios de pago:\n${medios}` : '')
+    + `\n\nGracias por su confianza. 💙`;
+}
+
+function cuerpoRecordatorioDeSaldo(p, deuda, cita, saldoPaquete){
+  const texto = deuda > 0 || !(saldoPaquete > 0) ? mensajeDeSaldoCortes(p, deuda, cita) : mensajeDeSaldoDelPaquete(p, saldoPaquete);
   const id = 'rs_' + Math.random().toString(36).slice(2, 8);
   const destinos = reminderRecipients(p).filter(r => r.notify && r.phone);
   return `<textarea id="${id}" rows="9" style="width:100%;font-size:13px;margin-top:8px">${esc(texto)}</textarea>
@@ -8365,12 +8537,52 @@ function cuerpoRecordatorioDeSaldo(p, deuda, cita){
 function recordatorioDeSaldo(pacienteId, citaId){
   const p = DB.patients.find(x => x.id === pacienteId);
   if(!p) return;
-  const cita = (DB.appointments||[]).find(a => a.id === citaId);
+  const cita = (DB.appointments||[]).find(a => a.id === citaId)
+    || (DB.appointments||[]).filter(a => a.patientId === p.id && a.date >= todayISO() && !['Cancelada','Completada','No asistió'].includes(a.status))
+         .sort((x,y) => (x.date+x.time).localeCompare(y.date+y.time))[0];
+  const saldo = veoCobros() && !esAcompanante(p) ? patientBalance(p).saldo : 0;
   document.getElementById('accesoModal').classList.add('open');
   document.getElementById('accesoContent').innerHTML = `
     <h2 style="margin-top:0">Recordatorio de pago · ${esc(p.name)}</h2>
     <p class="hint">Revísalo antes de enviarlo: puedes cambiar lo que quieras.</p>
-    ${cuerpoRecordatorioDeSaldo(p, deudaParaAtender(p), cita)}`;
+    ${cuerpoRecordatorioDeSaldo(p, deudaParaAtender(p), cita, saldo)}`;
+}
+
+/* Cobros de sus pacientes, en el inicio de la psicóloga que cobra: quién
+   pagó completo, a quién le falta abonar del paquete y quién debe sesiones
+   que ya recibió. Lo que necesita acción va primero. */
+function cobrosDeMisPacientes(){
+  if(!veoCobros()) return '';
+  const orden = {debe:0, saldo:1, completo:2};
+  const filas = (DB.patients||[]).filter(p => p.active !== false && !esCitado(p) && !esAcompanante(p)).map(p => {
+    const bal = patientBalance(p);
+    const deuda = deudaVencida(p);
+    const paq = p.billingType !== 'Individual' && Number(p.packageTotal||0) > 0 ? paqueteDe(p) : null;
+    const estado = deuda > 0 ? 'debe' : bal.saldo > 0 ? 'saldo' : bal.totalPrice > 0 ? 'completo' : 'sin';
+    return {p, bal, deuda, paq, estado};
+  }).filter(x => x.estado !== 'sin')
+    .sort((a,b) => (orden[a.estado] - orden[b.estado]) || (b.deuda - a.deuda) || (b.bal.saldo - a.bal.saldo));
+  if(!filas.length) return '';
+  const chip = {
+    debe: x => `<span class="chip alert">Debe ${fmtMoney(x.deuda)}</span><span class="sub">por sesiones ya dadas</span>`,
+    saldo: x => `<span class="chip warn">Saldo ${fmtMoney(x.bal.saldo)}</span><span class="sub">lo atendido está cubierto</span>`,
+    completo: () => '<span class="chip ok">✓ Pagó completo</span>',
+  };
+  const n = k => filas.filter(x => x.estado === k).length;
+  return `<div class="card" style="margin-top:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <h3 style="margin:0">Cobros de tus pacientes</h3>
+      <span class="hint">${n('debe')} deben · ${n('saldo')} con saldo · ${n('completo')} al día</span></div>
+    <div class="tablewrap" style="margin-top:8px"><table>
+      <tr><th>Paciente</th><th>Va en</th><th>Pagado</th><th>Estado</th><th></th></tr>
+      ${filas.map(x => `<tr>
+        <td><b>${esc(x.p.name)}</b>${x.p.packageConcepto ? `<span class="sub">${esc(x.p.packageConcepto)}</span>` : ''}</td>
+        <td style="white-space:nowrap">${x.paq ? `Sesión ${Math.min(x.paq.usadas, x.paq.total)} de ${x.paq.total}${x.paq.compartido ? '<span class="sub">paquete compartido</span>' : ''}` : 'Sesión por sesión'}</td>
+        <td style="white-space:nowrap">${fmtMoney(x.bal.paid)}${x.bal.totalPrice ? `<span class="sub">de ${fmtMoney(x.bal.totalPrice)}</span>` : ''}</td>
+        <td style="white-space:nowrap">${chip[x.estado](x)}</td>
+        <td style="white-space:nowrap">${x.estado !== 'completo' ? `${puedoCobrar() ? `<button class="ibtn" title="Registrar pago" aria-label="Registrar pago" onclick="irACobrarPaciente('${x.p.id}')">💰</button>` : ''}
+          <button class="ibtn" title="Mandarle un recordatorio amable" aria-label="Recordarle" onclick="recordatorioDeSaldo('${x.p.id}')">💬</button>` : ''}</td>
+      </tr>`).join('')}</table></div></div>`;
 }
 
 /* Genera enlaces listos para enviar por WhatsApp o correo con un clic (no hay envío 100% automático
@@ -9017,6 +9229,9 @@ function viewInicioProfesional(){
      texto: 'recordatorio(s) de cita por enviar de aquí a dos días'},
     {n: informes.length, tab: 'pacientes', urge: false,
      texto: 'informe(s) pendiente(s) de entregar'},
+    {n: (()=>{ try{ const e = enviadosDe(fechaLocalISO());
+        return mensajesDelDia(fechaLocalISO()).todos.filter(m => m.wa && !e.has(m.id) && m.grupo !== 'pacientes').length; }catch(_){ return 0; } })(),
+     tab: 'mensajes', urge: false, texto: 'mensaje(s) de hoy por enviar: recordatorios, cobros y cumpleaños'},
   ].filter(x => x.n > 0);
   const nombre = nombreDePila(usuarioDelPanel.nombre_completo || usuarioDelPanel.usuario || '');
   const ahora = new Date();
@@ -9088,6 +9303,7 @@ function viewInicioProfesional(){
           : '<p class="hint" style="color:var(--ok)">Todo en orden. Nada pendiente.</p>'}
       </div>
     </div>
+    ${cobrosDeMisPacientes()}
     ${estadisticaPorConsultorio()}`;
 }
 
@@ -20997,181 +21213,108 @@ function consentimientoInformado(patientId){
   if(!ci.address)           falta.push('la dirección del centro');
   if(!ci.ruc)               falta.push('el RUC');
 
-  const linea = (etiqueta, valor) =>
-    `<tr><td style="width:38%">${etiqueta}</td><td><b>${valor || '<span style="color:#A3341F">— falta —</span>'}</b></td></tr>`;
+  // Pedido de Luis (28/12/2026): solo lo elemental, ordenado y en una hoja.
+  const nada = '<span style="color:#A3341F">— falta —</span>';
+  const td  = 'padding:4px 7px;border:1px solid #CBD5D1;font-size:11.5px;vertical-align:top';
+  const par = (e1, v1, e2, v2) => `<tr>
+      <td style="${td};width:17%;color:#5B685F">${e1}</td><td style="${td};width:33%"><b>${v1 || nada}</b></td>
+      <td style="${td};width:17%;color:#5B685F">${e2}</td><td style="${td};width:33%"><b>${v2 || nada}</b></td></tr>`;
+  const titulo = n => `<div style="font-weight:700;font-size:11.5px;margin:12px 0 3px;letter-spacing:.03em;color:var(--primary-dark)">${n}</div>`;
+  const parrafo = 'font-size:11.5px;line-height:1.45;margin:0 0 4px';
+  const lista = 'font-size:11.5px;line-height:1.45;margin:0 0 4px;padding-left:18px';
+  const esMenor = !!(p && p.isMinor);
+  const virtual = !!(p && /virtual/i.test(p.modality||''));
+  const firmante = esMenor ? (g0? g0.name : '') : (p? p.name : '');
+  const dniFirmante = esMenor ? (g0 && g0.dni) : (p && p.dni);
 
   document.getElementById('receiptContent').innerHTML = `
-    <div style="text-align:center;border-bottom:2px solid var(--primary-dark);padding-bottom:12px;margin-bottom:16px">
-      <img src="${CENTER_LOGO_DATA_URL}" alt="" style="width:74px;height:auto;margin-bottom:6px">
-      <h2 style="margin:0 0 2px;font-size:17px">${ci.name || 'Centro Psicológico'}</h2>
-      <div class="sub" style="margin:0">${[ci.address, ci.ruc? 'RUC '+ci.ruc : '', ci.phone? 'Tel. '+ci.phone : '']
+    <div style="text-align:center;border-bottom:2px solid var(--primary-dark);padding-bottom:8px;margin-bottom:10px">
+      <img src="${CENTER_LOGO_DATA_URL}" alt="" style="width:58px;height:auto;margin-bottom:3px">
+      <h2 style="margin:0;font-size:15px">${ci.name || 'Centro Psicológico'}</h2>
+      <div class="sub" style="margin:0;font-size:11px">${[ci.ruc? 'RUC '+ci.ruc : '', ci.address, ci.phone? 'Tel. '+ci.phone : '']
         .filter(Boolean).join(' · ')}</div>
-      <div style="font-weight:700;font-size:15px;letter-spacing:.04em;margin-top:12px">
+      <div style="font-weight:700;font-size:14px;letter-spacing:.04em;margin-top:8px">
         CONSENTIMIENTO INFORMADO PARA ATENCIÓN PSICOLÓGICA</div>
     </div>
 
     ${falta.length? `<p class="hint" style="color:var(--alert);border:1px solid var(--alert);
-        border-radius:8px;padding:9px 11px;margin-bottom:14px">
+        border-radius:8px;padding:7px 10px;margin-bottom:10px">
         Antes de imprimirlo, completa en <b>Datos del centro</b>: ${falta.join(', ')}.</p>`:''}
 
-    <div style="font-weight:700;font-size:12px;margin:0 0 4px;letter-spacing:.03em">1. QUIÉNES SOMOS</div>
-    <table>
-      ${linea('Razón social', ci.name)}
-      ${linea('RUC', ci.ruc)}
-      ${linea('Domicilio', ci.address)}
-      ${linea('Responsable del centro y del tratamiento de datos', ci.titular_nombre)}
-      ${linea('Documento de identidad del responsable', ci.titular_documento? 'DNI '+ci.titular_documento : '')}
-      ${ci.titular_cargo? linea('Cargo', ci.titular_cargo) : ''}
-      ${ci.titular_colegiatura? linea('Colegiatura', 'C.Ps.P. N° '+ci.titular_colegiatura) : ''}
-      ${linea('Teléfono / correo de contacto', [ci.phone, ci.email].filter(Boolean).join(' · '))}
+    ${titulo('1. DATOS')}
+    <table style="width:100%;border-collapse:collapse">
+      ${par('Paciente', p? p.name : '', 'DNI', p && p.dni? p.dni : (esMenor? 'Menor sin DNI' : ''))}
+      ${esMenor? par('Apoderado', g0? g0.name : '', 'DNI / parentesco',
+          [g0 && g0.dni, g0 && g0.relationship].filter(Boolean).join(' · ')) : ''}
+      ${par('Psicólogo(a)', prof? professionalDisplayName(prof) : '', 'C.Ps.P. N°', prof && prof.colegiatura)}
+      ${par('Modalidad', p && p.modality, 'Honorarios', p && p.pricePerSession? fmtMoney(p.pricePerSession)+' por sesión' : 'Tarifa vigente')}
     </table>
 
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">2. DATOS DE QUIEN RECIBE LA ATENCIÓN</div>
-    <table>
-      ${linea('Paciente', p? p.name : '')}
-      ${linea('Documento de identidad', p && p.dni? 'DNI '+p.dni : (p && p.isMinor? 'Menor de edad sin DNI' : ''))}
-      ${linea('Fecha de nacimiento', p? (fechaNacimientoDe(p) || '') : '')}
-      ${p && p.isMinor? `
-        ${linea('Apoderado / representante legal', g0? g0.name : '')}
-        ${linea('Documento del apoderado', g0 && g0.dni? 'DNI '+g0.dni : '')}
-        ${linea('Parentesco', g0? (g0.relationship||'') : '')}` : ''}
-      ${linea('Profesional que atiende', prof? professionalDisplayName(prof) : '')}
-      ${prof && prof.colegiatura? linea('Colegiatura del profesional', 'C.Ps.P. N° '+prof.colegiatura) : ''}
-      ${linea('Modalidad de atención', p? (p.modality||'') : '')}
-    </table>
-
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">3. EN QUÉ CONSISTE LA ATENCIÓN</div>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      La atención psicológica comprende la evaluación, el diagnóstico y el tratamiento de dificultades
-      emocionales, conductuales o del desarrollo. Se realiza mediante entrevistas, aplicación de pruebas
-      psicológicas cuando corresponda, y sesiones de intervención acordadas con usted.
-      Las sesiones duran aproximadamente ${Number((ci.sessionMinutes)||60)} minutos.
-    </p>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      <b>Beneficios esperados:</b> mejor comprensión y manejo de la dificultad que motiva la consulta.
-      <b>Riesgos:</b> durante el proceso pueden aparecer malestar emocional, recuerdos dolorosos o
-      cambios en las relaciones cercanas; son reacciones esperables y se trabajan dentro del proceso.
-      <b>No se garantizan resultados</b>: la psicología no ofrece curas garantizadas, y el avance depende
-      también de su participación.
-      <b>Alternativas:</b> puede optar por no iniciar el tratamiento, buscar otra opinión profesional o
-      una evaluación médica o psiquiátrica.
+    ${titulo('2. LA ATENCIÓN')}
+    <p style="${parrafo}">
+      Comprende entrevistas, evaluación con pruebas cuando corresponda y sesiones de
+      intervención de unos ${Number((ci.sessionMinutes)||60)} minutos. Puede generar malestar pasajero al
+      tratar temas difíciles. <b>No se garantizan resultados</b>: el avance depende también de su participación.
     </p>
 
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">4. CONFIDENCIALIDAD Y SUS LÍMITES</div>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      Todo lo que se converse está protegido por el <b>secreto profesional</b>, conforme al artículo 25
-      de la <b>Ley N° 26842, Ley General de Salud</b>, y al Código de Ética y Deontología del Colegio de
-      Psicólogos del Perú. La historia clínica es confidencial y se conserva según la
-      <b>NTS N° 139-MINSA/2018/DGAIN</b>.
+    ${titulo('3. CONFIDENCIALIDAD')}
+    <p style="${parrafo}">
+      Lo conversado está protegido por el <b>secreto profesional</b> (Ley N° 26842, art. 25). Solo se
+      levanta cuando:
     </p>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      La confidencialidad tiene <b>límites que la ley impone</b> y que usted debe conocer desde ahora.
-      Se levantará el secreto profesional únicamente cuando:
-    </p>
-    <ol style="font-size:12.5px;line-height:1.55;margin:0 0 8px;padding-left:20px">
-      <li>Exista <b>riesgo grave e inminente</b> para su vida o integridad, o para la de un tercero.</li>
-      <li>Se tome conocimiento de <b>violencia o abuso contra un niño, niña, adolescente, persona adulta
-        mayor o persona con discapacidad</b>, cuya comunicación a la autoridad es obligatoria
-        (<b>Ley N° 30364</b> y <b>Código de los Niños y Adolescentes, Ley N° 27337</b>).</li>
-      <li>Lo requiera una <b>autoridad judicial o fiscal competente</b> mediante mandato motivado.</li>
-    </ol>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      Fuera de estos supuestos, ninguna información se comparte con terceros sin su autorización escrita.
-      ${p && p.isMinor? `<b>Tratándose de una persona menor de edad</b>, se informará al apoderado de la marcha
-        general del proceso, cuidando el espacio de confianza de la persona atendida en lo que no
-        comprometa su seguridad.` : ''}
+    <ul style="${lista}">
+      <li>hay riesgo grave para su vida o la de otra persona;</li>
+      <li>se conoce violencia o abuso contra un menor u otra persona vulnerable (Ley N° 30364, Ley N° 27337);</li>
+      <li>lo ordena una autoridad judicial o fiscal.</li>
+    </ul>
+    ${esMenor? `<p style="${parrafo}">Al apoderado se le informa la marcha general del proceso.</p>` : ''}
+
+    ${titulo('4. SUS DATOS PERSONALES')}
+    <p style="${parrafo}">
+      Se usan solo para su atención, citas y pagos, y no se ceden a terceros (Ley N° 29733).
+      Responsable: <b>${ci.titular_nombre || '(responsable)'}</b>. Puede pedir acceso, corrección o
+      eliminación${ci.email? ' en '+ci.email : ''}.
     </p>
 
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">5. TRATAMIENTO DE SUS DATOS PERSONALES</div>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      Sus datos, incluidos los <b>datos sensibles de salud</b>, se tratan conforme a la
-      <b>Ley N° 29733, Ley de Protección de Datos Personales</b>, y su Reglamento aprobado por
-      <b>D.S. N° 003-2013-JUS</b>.
-    </p>
-    <ul style="font-size:12.5px;line-height:1.55;margin:0 0 8px;padding-left:20px">
-      <li><b>Finalidad:</b> prestar y documentar la atención psicológica, gestionar citas y pagos, y
-        cumplir obligaciones legales. No se usan con fines publicitarios ni se ceden a terceros.</li>
-      <li><b>Banco de datos:</b> historia clínica del ${ci.name || 'centro'}, bajo responsabilidad de
-        ${ci.titular_nombre || '(responsable)'}.</li>
-      <li><b>Conservación:</b> por el plazo que exige la normativa de historias clínicas y, vencido
-        este, se eliminan de forma segura.</li>
-      <li><b>Sus derechos:</b> puede solicitar en cualquier momento el <b>acceso, rectificación,
-        cancelación u oposición</b> respecto de sus datos, escribiendo a
-        ${ci.email || '(correo del centro)'} o acercándose al domicilio indicado. También puede
-        reclamar ante la Autoridad Nacional de Protección de Datos Personales.</li>
+    ${titulo('5. CONDICIONES')}
+    <ul style="${lista}">
+      <li>Cancelar o reprogramar con <b>${Number(ci.rescheduleHours||24)} horas</b> de anticipación.${Number(ci.latePenaltyPercent||0)>0
+        ? ` Faltar sin aviso puede costar el ${Number(ci.latePenaltyPercent)}% de la sesión.` : ''}</li>
+      ${virtual? `<li>Atención virtual: conectarse desde un lugar privado; <b>no se graba</b> la sesión.</li>` : ''}
+      <li>Puede hacer preguntas y <b>retirarse cuando quiera</b>, sin dar explicaciones.</li>
     </ul>
 
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">6. ATENCIÓN A DISTANCIA (TELEPSICOLOGÍA)</div>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 8px">
-      Si la atención se realiza por videollamada, se ampara en la <b>Ley N° 30421, Ley Marco de
-      Telesalud</b>, y el <b>Decreto Legislativo N° 1490</b>. Usted se compromete a conectarse desde un
-      lugar privado donde pueda hablar con tranquilidad. <b>Está prohibido grabar</b> la sesión, por
-      cualquiera de las partes, salvo acuerdo escrito. Si la conexión falla, se retomará por teléfono o
-      se reprogramará sin costo. La atención a distancia puede no ser adecuada en situaciones de crisis
-      o riesgo, en cuyo caso se le indicará atención presencial o de emergencia.
+    ${titulo('6. DECLARACIÓN')}
+    <p style="${parrafo}">
+      Leí este documento, se me explicó y resolvieron mis dudas. <b>Acepto libremente</b> la atención
+      psicológica${esMenor? ' de la persona menor a mi cargo' : ''} y el uso de mis datos de salud para ese fin.
     </p>
 
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">7. CONDICIONES DE LA ATENCIÓN</div>
-    <ul style="font-size:12.5px;line-height:1.55;margin:0 0 8px;padding-left:20px">
-      <li><b>Honorarios:</b> ${p && p.pricePerSession? fmtMoney(p.pricePerSession)+' por sesión' : 'según la tarifa vigente informada al inicio'}.
-        Cualquier cambio se le comunicará con anticipación.</li>
-      <li><b>Cancelaciones:</b> avise con al menos ${Number(ci.rescheduleHours||24)} horas de anticipación.
-        ${Number(ci.latePenaltyPercent||0)>0? `Las cancelaciones fuera de ese plazo o las inasistencias sin aviso
-          pueden generar un cargo del ${Number(ci.latePenaltyPercent)}% de la sesión.` : ''}</li>
-      <li><b>Voluntariedad:</b> su participación es libre. Puede <b>retirarse del proceso en cualquier
-        momento</b>, sin necesidad de justificarse y sin que ello afecte futuras atenciones.</li>
-      <li><b>Preguntas:</b> puede pedir en cualquier momento explicaciones sobre el proceso, las pruebas
-        aplicadas o los resultados, en lenguaje que entienda.</li>
-    </ul>
-
-    <div style="font-weight:700;font-size:12px;margin:16px 0 4px;letter-spacing:.03em">8. DECLARACIÓN Y FIRMA</div>
-    <p style="font-size:12.5px;line-height:1.55;margin:0 0 10px">
-      Declaro que he leído este documento, que se me explicó su contenido en lenguaje claro, que pude
-      hacer preguntas y que fueron respondidas. <b>Otorgo libremente mi consentimiento</b> para recibir
-      atención psicológica en los términos descritos, y de forma <b>expresa</b> para el tratamiento de
-      mis datos personales de salud con las finalidades indicadas en el punto 5.
-    </p>
-
-    <div style="display:flex;gap:24px;margin-top:34px;text-align:center;font-size:11px;color:#5B685F">
-      <div style="flex:1;border-top:1px solid #22302A;padding-top:5px">
-        ${p && p.isMinor? 'Firma del apoderado o representante legal' : 'Firma del paciente'}<br>
-        <b style="color:#22302A">${p? (p.isMinor? (g0? g0.name : '') : p.name) : ''}</b><br>
-        ${p && p.isMinor
-          ? (g0 && g0.dni? 'DNI '+g0.dni : 'DNI ____________')
-          : (p && p.dni? 'DNI '+p.dni : 'DNI ____________')}
+    <div style="display:flex;gap:24px;margin-top:30px;text-align:center;font-size:10.5px;color:#5B685F">
+      <div style="flex:1;border-top:1px solid #22302A;padding-top:4px">
+        ${esMenor? 'Firma del apoderado' : 'Firma del paciente'}<br>
+        <b style="color:#22302A">${firmante}</b><br>DNI ${dniFirmante || '____________'}
       </div>
-      <div style="flex:1;border-top:1px solid #22302A;padding-top:5px">
-        Firma del profesional<br>
+      <div style="flex:1;border-top:1px solid #22302A;padding-top:4px">
+        Firma del psicólogo(a)<br>
         <b style="color:#22302A">${prof? professionalDisplayName(prof) : ''}</b><br>
-        ${prof && prof.colegiatura? 'C.Ps.P. N° '+prof.colegiatura : 'C.Ps.P. N° ____________'}
+        C.Ps.P. N° ${prof && prof.colegiatura? prof.colegiatura : '____________'}
       </div>
     </div>
 
-    ${p && p.isMinor? `
-    <div style="margin-top:22px;border-top:1px dashed var(--border);padding-top:12px">
-      <div style="font-weight:700;font-size:12px;margin-bottom:4px;letter-spacing:.03em">ASENTIMIENTO DE LA PERSONA MENOR DE EDAD</div>
-      <p style="font-size:12px;line-height:1.5;margin:0 0 26px">
-        Me explicaron para qué vengo, qué vamos a hacer y que puedo preguntar lo que quiera. Estoy de
-        acuerdo en participar. <span class="hint">(Se recoge según la edad y madurez, conforme al
-        Código de los Niños y Adolescentes.)</span>
-      </p>
-      <div style="width:58%;border-top:1px solid #22302A;padding-top:5px;text-align:center;font-size:11px;color:#5B685F">
+    ${esMenor? `
+    <div style="margin-top:16px;border-top:1px dashed var(--border);padding-top:8px">
+      <p style="${parrafo}"><b>Asentimiento del menor:</b> me explicaron para qué vengo y estoy de acuerdo en participar.</p>
+      <div style="width:50%;margin-top:24px;border-top:1px solid #22302A;padding-top:4px;text-align:center;font-size:10.5px;color:#5B685F">
         Firma de <b style="color:#22302A">${p.name}</b>
       </div>
     </div>`:''}
 
-    <div style="display:flex;gap:24px;margin-top:20px;font-size:11.5px">
-      <div>Lugar y fecha: <b>${(ci.address||'').split(',')[0] || '____________'},
-        ${hoy.toLocaleDateString('es-PE',{day:'numeric',month:'long',year:'numeric'})}</b></div>
+    <div style="margin-top:14px;font-size:11px">
+      Lugar y fecha: <b>${((ci.address||'').split(',').pop()||'').trim() || '____________'},
+        ${hoy.toLocaleDateString('es-PE',{day:'numeric',month:'long',year:'numeric'})}</b>
     </div>
-
-    <div class="receiptFooter" style="margin-top:16px">
-      Documento elaborado sobre la normativa peruana vigente: Ley N° 26842 (General de Salud),
-      Ley N° 29733 y D.S. N° 003-2013-JUS (Protección de Datos Personales), Ley N° 30947 y
-      D.S. N° 007-2020-SA (Salud Mental), Ley N° 30421 y D.L. N° 1490 (Telesalud),
-      Ley N° 30364, Ley N° 27337 y NTS N° 139-MINSA/2018/DGAIN.<br>
-      <b>Antes de usarlo con pacientes, hazlo revisar por un abogado:</b> esto es una plantilla
-      cuidada, no una asesoría legal.<br>
+    <div style="margin-top:8px;font-size:10px;color:#5B685F">
       Se firma en dos ejemplares: uno para el paciente y otro para la historia clínica.
     </div>`;
 
@@ -32072,14 +32215,10 @@ function captureHistoriaFields(){
   if(g('hc_antecedentesPersonales')!==undefined) h.antecedentesPersonales = g('hc_antecedentesPersonales').trim();
   if(g('hc_antecedentesFamiliares')!==undefined) h.antecedentesFamiliares = g('hc_antecedentesFamiliares').trim();
   if(g('hc_antecedentesSociales')!==undefined) h.antecedentesSociales = g('hc_antecedentesSociales').trim();
-  if(g('hc_orientacion')!==undefined){
-    h.examenMental = {
-      orientacion: g('hc_orientacion'),
-      apariencia: (g('hc_apariencia')||'').trim(),
-      afecto: g('hc_afecto'),
-      juicio: g('hc_juicio'),
-      riesgo: g('hc_riesgo'),
-    };
+  // El examen mental es un solo cuadro de texto (pedido de Luis, 28/12/2026).
+  // Lo que ya estaba guardado —y el riesgo que marca el PHQ-9— se conserva.
+  if(g('hc_apariencia')!==undefined){
+    h.examenMental = {...(h.examenMental||{}), apariencia: (g('hc_apariencia')||'').trim()};
   }
   if(g('hc_impresionDiagnostica')!==undefined) h.impresionDiagnostica = g('hc_impresionDiagnostica').trim();
   if(g('hc_planTratamiento')!==undefined) h.planTratamiento = g('hc_planTratamiento').trim();
@@ -32143,7 +32282,7 @@ async function startNewEpisodio(){
   });
   h.motivoConsulta = ''; h.anamnesis = '';
   h.antecedentesPersonales = ''; h.antecedentesFamiliares = ''; h.antecedentesSociales = '';
-  h.examenMental = {orientacion:'', apariencia:'', afecto:'Eutímico', juicio:'Conservado', riesgo:'Sin riesgo evidente'};
+  h.examenMental = {orientacion:'', apariencia:'', afecto:'', juicio:'', riesgo:'Sin riesgo evidente'};
   h.planTratamiento = '';
   h.fechaInicioEpisodioActual = todayISO();
   h.updatedAt = new Date().toISOString();
@@ -32166,7 +32305,7 @@ function viewEpisodioDetalle(id){
     <p><b>Antecedentes personales:</b><br>${ep.antecedentesPersonales||'—'}</p>
     <p><b>Antecedentes familiares:</b><br>${ep.antecedentesFamiliares||'—'}</p>
     <p><b>Antecedentes sociales:</b><br>${ep.antecedentesSociales||'—'}</p>
-    <p><b>Examen mental:</b><br>Orientación: ${em.orientacion||'—'} · Afecto: ${em.afecto||'—'} · Juicio: ${em.juicio||'—'} · Riesgo: ${em.riesgo||'—'}<br>${em.apariencia||''}</p>
+    <p><b>Examen mental:</b><br>${em.orientacion? `Orientación: ${em.orientacion} · Afecto: ${em.afecto||'—'} · Juicio: ${em.juicio||'—'} · Riesgo: ${em.riesgo||'—'}<br>` : (em.riesgo && em.riesgo!=='Sin riesgo evidente'? `Riesgo: ${em.riesgo}<br>` : '')}${em.apariencia||'—'}</p>
     <p><b>Plan de tratamiento:</b><br>${ep.planTratamiento||'—'}</p>
   `;
   document.getElementById('receiptModal').classList.add('open');
@@ -33750,29 +33889,7 @@ function viewHistoria(){
       <textarea id="hc_antecedentesSociales" rows="3">${h.antecedentesSociales||''}</textarea></div>
 
     <h3 style="margin-top:20px">V. Examen mental</h3>
-    <div class="formgrid">
-      <div class="field"><label>Orientación (tiempo/espacio/persona)</label>
-        <select id="hc_orientacion">
-          ${['Orientado en las tres esferas','Parcialmente orientado','Desorientado'].map(o=>`<option ${em.orientacion===o?'selected':''}>${o}</option>`).join('')}
-        </select>
-      </div>
-      <div class="field"><label>Afecto / estado de ánimo</label>
-        <select id="hc_afecto">
-          ${['Eutímico','Ansioso','Deprimido','Irritable','Lábil','Aplanado','Otro'].map(o=>`<option ${em.afecto===o?'selected':''}>${o}</option>`).join('')}
-        </select>
-      </div>
-      <div class="field"><label>Juicio e insight</label>
-        <select id="hc_juicio">
-          ${['Conservado','Parcialmente conservado','Alterado'].map(o=>`<option ${em.juicio===o?'selected':''}>${o}</option>`).join('')}
-        </select>
-      </div>
-      <div class="field"><label>Riesgo</label>
-        <select id="hc_riesgo">
-          ${['Sin riesgo evidente','Ideación suicida','Riesgo de autolesión','Riesgo hacia terceros','Requiere evaluación urgente'].map(o=>`<option ${em.riesgo===o?'selected':''}>${o}</option>`).join('')}
-        </select>
-      </div>
-    </div>
-    <div class="field"><label>Apariencia y conducta psicomotora</label><textarea id="hc_apariencia" rows="2">${em.apariencia||''}</textarea></div>
+    <div class="field"><label>Lo observado en el examen mental</label><textarea id="hc_apariencia" rows="4" placeholder="Orientación, ánimo y afecto, juicio e insight, riesgo, apariencia y conducta psicomotora…">${em.apariencia||''}</textarea></div>
 
     <h3 style="margin-top:20px">VI. Pruebas psicológicas aplicadas</h3>
     <div class="formgrid">
@@ -35354,7 +35471,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-26h · la psicóloga arma el paquete y cobra a sus pacientes';
+const PANEL_VERSION = 'v2026-12-28b · consentimiento informado en una hoja';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

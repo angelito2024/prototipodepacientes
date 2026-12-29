@@ -31,6 +31,15 @@ final class Planes
 
     /** ¿Ya está cargada la migración 54 (precio y titular)? Subir el código
      *  antes que la migración no debe dejar la bandeja vacía. */
+    private static function conInicio(): bool
+    {
+        static $si = null;
+        return $si ??= (int) Database::valor(
+            "SELECT COUNT(*) FROM information_schema.columns
+              WHERE table_schema = DATABASE() AND table_name = 'planes_sugeridos' AND column_name = 'consulta_aparte'"
+        ) > 0;
+    }
+
     private static function conPrecio(): bool
     {
         static $si = null;
@@ -88,6 +97,7 @@ final class Planes
         $extra = self::conPrecio()
             ? 'ps.precio, tt.uid AS titularId, tt.nombre_completo AS titularNombre,'
             : 'NULL AS precio, NULL AS titularId, NULL AS titularNombre,';
+        $extra .= self::conInicio() ? ' ps.inicio, ps.consulta_aparte AS consultaAparte,' : ' NULL AS inicio, NULL AS consultaAparte,';
         $joinT = self::conPrecio() ? 'LEFT JOIN personas tt ON tt.id = ps.titular_id' : '';
         $filas = Database::todos(
             "SELECT ps.uid, ps.codigo, ps.tipo, ps.sesiones, {$extra} ps.concepto, ps.frecuencia,
@@ -114,6 +124,7 @@ final class Planes
         return array_map(static function (array $f): array {
             $f['sesiones'] = $f['sesiones'] === null ? null : (int) $f['sesiones'];
             $f['precio']   = $f['precio'] === null ? null : (float) $f['precio'];
+            $f['consultaAparte'] = $f['consultaAparte'] === null ? null : (int) $f['consultaAparte'] === 1;
             return $f;
         }, $filas);
     }
@@ -140,6 +151,9 @@ final class Planes
         $citaUid  = trim((string) ($c['citaUid'] ?? ''));
         $precio   = round((float) ($c['precio'] ?? 0), 2);
         $titUid   = trim((string) ($c['titularId'] ?? ''));
+        // Desde cuándo cuenta el paquete y si la consulta se pagó aparte.
+        $inicio   = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($c['inicio'] ?? '')) ? (string) $c['inicio'] : null;
+        $aparte   = array_key_exists('consultaAparte', $c) && $c['consultaAparte'] !== null ? (!empty($c['consultaAparte']) ? 1 : 0) : null;
 
         if (!in_array($tipo, self::TIPOS, true)) {
             return ['ok' => false, 'error' => 'Elige si es un paquete o sesiones sueltas.'];
@@ -215,7 +229,7 @@ final class Planes
                   WHERE uid = ?',
                 [...$datos, $profId, Auth::usuarioId(), $ya['uid']]
             );
-            self::guardarPrecio((string) $ya['uid'], $precio, $titId);
+            self::guardarPrecio((string) $ya['uid'], $precio, $titId, $inicio, $aparte);
             Auth::auditar('PLAN_CORREGIDO', Auth::usuarioId(), ['codigo' => $ya['codigo']], 'planes_sugeridos');
             return ['ok' => true, 'uid' => (string) $ya['uid'], 'codigo' => (string) $ya['codigo'], 'corregido' => true];
         }
@@ -236,14 +250,14 @@ final class Planes
             );
             return $codigo;
         });
-        self::guardarPrecio($uid, $precio, $titId);
+        self::guardarPrecio($uid, $precio, $titId, $inicio, $aparte);
         Auth::auditar('PLAN_SUGERIDO', Auth::usuarioId(), ['codigo' => $codigo], 'planes_sugeridos');
         return ['ok' => true, 'uid' => $uid, 'codigo' => (string) $codigo, 'corregido' => false];
     }
 
     /** El precio propuesto y el dueño del paquete, aparte del INSERT para que
      *  el código funcione aunque la migración 54 todavía no esté cargada. */
-    private static function guardarPrecio(string $uid, float $precio, ?int $titId): void
+    private static function guardarPrecio(string $uid, float $precio, ?int $titId, ?string $inicio = null, ?int $aparte = null): void
     {
         if (!self::conPrecio()) {
             return;
@@ -252,6 +266,12 @@ final class Planes
             'UPDATE planes_sugeridos SET precio = ?, titular_id = ? WHERE uid = ?',
             [$precio > 0 ? $precio : null, $titId, $uid]
         );
+        if (self::conInicio()) {
+            Database::query(
+                'UPDATE planes_sugeridos SET inicio = ?, consulta_aparte = ? WHERE uid = ?',
+                [$inicio, $aparte, $uid]
+            );
+        }
     }
 
     /**
