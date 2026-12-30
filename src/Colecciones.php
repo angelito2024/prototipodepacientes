@@ -67,6 +67,8 @@ final class Colecciones
         'alquilerSillas',
         // La meta del mes de administración (lleva gastos de casa): documento privado.
         'metaDelCentro',
+        // La agenda propia de cada usuario (sus actividades): un documento por persona.
+        'miAgenda',
     ];
 
     /**
@@ -102,6 +104,8 @@ final class Colecciones
         'centerInfo'         => [null,              'config.editar'],
         'authConfig'         => [null,              'config.editar'],
         'cie10'              => [null,              null],
+        // Cada quien lee y escribe SOLO la suya: para() la busca por su usuario.
+        'miAgenda'           => [null,              null],
         'usuarios'           => ['usuarios.editar', 'usuarios.editar'],
         'roles'              => ['usuarios.editar', null],
         // Las pruebas psicológicas son material clínico: van con la
@@ -180,6 +184,12 @@ final class Colecciones
         // Colecciones privadas que se guardan como documento (ver Documento.php).
         if (in_array($clave, ['prestamos', 'recaudaciones', 'juntas', 'categoriasPersonales', 'metaDelCentro'], true)) {
             return new Documento($clave);
+        }
+
+        // La agenda de cada usuario (29/12/2026): la clave nunca la elige el panel,
+        // sale de la sesión, así nadie puede pedir la agenda de otra persona.
+        if ($clave === 'miAgenda') {
+            return new Documento('agenda_' . (Auth::usuarioId() ?? 0));
         }
 
         return match ($clave) {

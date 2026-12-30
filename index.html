@@ -902,7 +902,25 @@
   .calCita b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .calCita.ajena{--c:#8a97a0;cursor:default;opacity:.7;background:repeating-linear-gradient(45deg,var(--surface-alt),var(--surface-alt) 6px,var(--surface) 6px,var(--surface) 12px);}
   .calCita.apagada{opacity:.55;text-decoration:line-through;}
-  .calCita.externa{--c:#B490C0;background:repeating-linear-gradient(135deg,color-mix(in srgb,#B490C0 20%,var(--surface)),color-mix(in srgb,#B490C0 20%,var(--surface)) 7px,var(--surface) 7px,var(--surface) 13px);}
+  .calCita.externa{--c:#3C6C78;background:repeating-linear-gradient(135deg,color-mix(in srgb,#3C6C78 18%,var(--surface)),color-mix(in srgb,#3C6C78 18%,var(--surface)) 7px,var(--surface) 7px,var(--surface) 13px);}
+  .calCita.actividad{--c:#24546C;border-left-style:dashed;background:color-mix(in srgb,#D8A854 16%,var(--surface));}
+  .calGrilla.conHoras{max-height:74vh;}
+  .calCab div.feriado{background:color-mix(in srgb,#F06C60 16%,var(--surface-alt));}
+  .calCab .fer{display:block;font-size:10px;font-weight:700;color:#C0473D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .calDia.feriado{background:color-mix(in srgb,#F06C60 6%,transparent);}
+  .calMes .celda.sabado{background:color-mix(in srgb,#B490C0 9%,var(--surface));}
+  .calMes .celda.domingo{background:color-mix(in srgb,#C078A8 14%,var(--surface));}
+  .calMes .celda.feriado{background:color-mix(in srgb,#F06C60 16%,var(--surface));}
+  .calMes .fer{display:block;font-size:10px;font-weight:700;color:#C0473D;text-transform:uppercase;letter-spacing:.03em;margin:1px 0 2px;}
+  .calExportar{display:flex;gap:6px;flex-wrap:wrap;}
+  .agDia{border:1px solid var(--border-soft);border-radius:12px;margin:0 0 12px;overflow:hidden;background:var(--surface);}
+  .agDia > .cab{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 12px;background:color-mix(in srgb,var(--primary) 9%,var(--surface));font-weight:700;}
+  .agDia.hoy > .cab{background:color-mix(in srgb,#D8A854 26%,var(--surface));}
+  .agDia.feriado > .cab{background:color-mix(in srgb,#F06C60 20%,var(--surface));}
+  .agDia.domingo > .cab{background:color-mix(in srgb,#C078A8 18%,var(--surface));}
+  .agItem{display:flex;gap:10px;align-items:flex-start;padding:8px 12px;border-top:1px solid var(--border-soft);border-left:5px solid var(--c);}
+  .agItem .h{min-width:104px;font-weight:700;font-variant-numeric:tabular-nums;}
+  .agItem.apagada{opacity:.55;text-decoration:line-through;}
   .calAhora{position:absolute;left:0;right:0;height:0;border-top:2px solid var(--alert);z-index:5;pointer-events:none;}
   .calAhora::before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--alert);}
   .calMes{display:grid;grid-template-columns:repeat(7,1fr);}
@@ -912,7 +930,7 @@
   .calMes .celda.fuera{opacity:.45;}
   .calMes .num{font-weight:600;font-size:13px;}
   .calMes .celda.hoy .num{color:#fff;background:var(--alert);border-radius:999px;padding:1px 7px;}
-  .calMes .item{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid var(--c);padding-left:5px;margin:3px 0;}
+  .calMes .item{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid var(--c);padding:1px 5px;margin:3px 0;border-radius:4px;background:color-mix(in srgb,var(--c) 16%,transparent);}
   .calLeyenda{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);margin:10px 2px 0;}
   .calLeyenda span{display:inline-flex;align-items:center;gap:5px;}
   .calLeyenda i{width:10px;height:10px;border-radius:3px;background:var(--c);display:inline-block;}
@@ -2718,6 +2736,70 @@ function leerHorarioSemanal(pref){
   }
   return salida;
 }
+/* Horario rápido. Luis lo pidió el 29/12/2026: elegir qué días (toda la
+   semana, interdiario…) y qué turno (mañana, tarde, noche, 24 horas o
+   12/8/6 horas) y que el cuadro de abajo se llene SOLO, sin botón. Las
+   horas quedan editables por si hace falta, y cada día del cuadro se
+   sigue cambiando a mano: lo que vale es lo que queda en el cuadro.
+   Interdiario impares = lunes, miércoles, viernes y domingo; pares =
+   martes, jueves y sábado (así lo definió Luis). */
+const DIAS_RAPIDOS = {
+  semana:   {label: 'Toda la semana (lunes a domingo)', dias: ['Lunes','Martes','Miercoles','Jueves','Viernes','Sabado','Domingo']},
+  lunSab:   {label: 'Lunes a sábado', dias: ['Lunes','Martes','Miercoles','Jueves','Viernes','Sabado']},
+  lunVie:   {label: 'Lunes a viernes', dias: ['Lunes','Martes','Miercoles','Jueves','Viernes']},
+  impares:  {label: 'Interdiario impares (lunes, miércoles, viernes y domingo)', dias: ['Lunes','Miercoles','Viernes','Domingo']},
+  pares:    {label: 'Interdiario pares (martes, jueves y sábado)', dias: ['Martes','Jueves','Sabado']},
+};
+const TURNOS_RAPIDOS = {
+  manana: {label: 'Mañana (08:00 a 13:00)', desde: '08:00', hasta: '13:00'},
+  tarde:  {label: 'Tarde (14:00 a 19:00)', desde: '14:00', hasta: '19:00'},
+  noche:  {label: 'Noche (19:00 a 23:00)', desde: '19:00', hasta: '23:00'},
+  h24:    {label: '24 horas', desde: '00:00', hasta: '23:59'},
+  h12:    {label: '12 horas', horas: 12},
+  h8:     {label: '8 horas', horas: 8},
+  h6:     {label: '6 horas', horas: 6},
+};
+function horarioRapidoHTML(pref){
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:6px 0 10px;padding:10px;border:1px dashed var(--border);border-radius:10px">
+    <div class="field" style="margin:0;min-width:250px;flex:1"><label>Horario rápido · días</label>
+      <select id="${pref}_rapDias" onchange="aplicarHorarioRapido('${pref}')"><option value="">— Elegir —</option>
+        ${Object.entries(DIAS_RAPIDOS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></div>
+    <div class="field" style="margin:0;min-width:170px"><label>Turno</label>
+      <select id="${pref}_rapTurno" onchange="ponerTurnoRapido('${pref}')"><option value="">— Elegir —</option>
+        ${Object.entries(TURNOS_RAPIDOS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></div>
+    <div class="field" style="margin:0;width:110px"><label>Desde</label><input type="time" id="${pref}_rapDesde" value="08:00" style="width:auto" onchange="ajustarHastaRapido('${pref}'); aplicarHorarioRapido('${pref}')"></div>
+    <div class="field" style="margin:0;width:110px"><label>Hasta</label><input type="time" id="${pref}_rapHasta" value="13:00" style="width:auto" onchange="aplicarHorarioRapido('${pref}')"></div>
+    <span class="hint" style="flex-basis:100%;margin:0">Al elegir días y turno, el cuadro de abajo se llena solo. Las horas cámbialas solo si hace falta.</span>
+  </div>`;
+}
+function ajustarHastaRapido(pref){
+  const g = id => document.getElementById(`${pref}_${id}`);
+  const t = TURNOS_RAPIDOS[g('rapTurno').value];
+  if(t && t.horas) g('rapHasta').value = horaDeMinutos(Math.min(23 * 60 + 59, minutosDeHora(g('rapDesde').value || '08:00') + t.horas * 60));
+}
+function ponerTurnoRapido(pref){
+  const g = id => document.getElementById(`${pref}_${id}`);
+  const t = TURNOS_RAPIDOS[g('rapTurno').value];
+  if(!t) return;
+  if(t.desde){ g('rapDesde').value = t.desde; g('rapHasta').value = t.hasta; }
+  else ajustarHastaRapido(pref);
+  // 24 horas sin días elegidos: se entiende toda la semana.
+  if(g('rapTurno').value === 'h24' && !g('rapDias').value) g('rapDias').value = 'semana';
+  aplicarHorarioRapido(pref);
+}
+function aplicarHorarioRapido(pref){
+  const v = id => (document.getElementById(`${pref}_${id}`) || {}).value;
+  const grupo = DIAS_RAPIDOS[v('rapDias')];
+  const desde = v('rapDesde'), hasta = v('rapHasta');
+  if(!grupo || !desde || !hasta) return;     // falta elegir algo: el cuadro no se toca
+  if(hasta <= desde){ showToast('En el horario rápido, «Hasta» tiene que ser después de «Desde».', false); return; }
+  WEEK_DAYS_META.forEach(d => {
+    const on = grupo.dias.includes(d.key);
+    const ck = document.getElementById(`${pref}_wd_${d.key}_active`); if(ck) ck.checked = on;
+    if(on) turnosEnEdicion[pref + d.key] = [{start: desde, end: hasta}];
+    pintarTurnosDe(pref, d.key);
+  });
+}
 function copiarPrimerDiaDe(pref){
   const m = WEEK_DAYS_META.filter(d => (document.getElementById(`${pref}_wd_${d.key}_active`) || {}).checked);
   if(m.length < 2){ alert('Marca primero los días en que trabaja.'); return; }
@@ -2871,7 +2953,7 @@ async function loadAll(){
     'expenses','calendarEvents','products','centerInfo','roomUsage','attendanceLog','talleres',
     'personalEntries','categoriasPersonales','personalConfig','prestamos','recaudaciones','juntas',
     'cie10','pruebas','pruebaAplicaciones','materiales','materialEntregas','practicanteInvitaciones',
-    ...(puedo('citas.ver') ? ['atencionesExternas'] : []),
+    ...(puedo('citas.ver') ? ['atencionesExternas', 'miAgenda'] : []),
     ...(puedo('pagos.ver') ? ['alquilerSillas'] : []),
     'usuarios','authConfig']);
   DB.patients = await getColl('patients', []);
@@ -2950,6 +3032,8 @@ async function loadAll(){
   // Lo que la profesional atiende en otro consultorio: ocupa su hora
   // aunque no sea un paciente del centro (db/44).
   DB.atencionesExternas = puedo('citas.ver') ? await getColl('atencionesExternas', []) : [];
+  // Su agenda: actividades que anota cada persona; el servidor le da solo la suya.
+  DB.miAgenda = puedo('citas.ver') ? await getColl('miAgenda', []) : [];
   // El alquiler de sillas (db/49): es plata del centro, lo ve quien ve los pagos.
   DB.alquilerSillas = (puedo('pagos.ver') && !SOLO_PERSONAL) ? await getColl('alquilerSillas', {stock:70, precioSugerido:null, pedidos:[]}) : {stock:70, precioSugerido:null, pedidos:[]};
   // Los planes que sugirieron las profesionales y esperan activación (db/46).
@@ -3189,6 +3273,7 @@ const ICONS = {
   resumen:'<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M9.5 20.5v-6h5v6"/>',
   alertas:'<path d="M18 9a6 6 0 1 0-12 0c0 5.5-2 6.8-2 6.8h16S18 14.5 18 9"/><path d="M10.3 19.5a2 2 0 0 0 3.4 0"/>',
   calendario:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.2v3.6M16 3.2v3.6M3.5 10h17"/>',
+  agenda:'<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
   mensajes:'<path d="M4 5.5h16v10H9l-5 4z"/><path d="M8.5 10.5h7"/>',
   miFicha:'<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
   otroConsultorio:'<path d="M4 20.5V8.2L12 4l8 4.2v12.3"/><path d="M9.5 20.5v-5h5v5M3 20.5h18M12 8.3v3.4M10.3 10h3.4"/>',
@@ -3300,6 +3385,7 @@ const PERMISO_DE_PESTANA = {
   resumen:       null,                   // la portada la ve cualquiera
   alertas:       'alertas.ver',
   calendario:    'citas.ver',
+  agenda:        'citas.ver',
   pacientes:     'pacientes.ver',
   citas:         'citas.ver',
   pruebas:       'historia.ver',
@@ -4446,6 +4532,7 @@ const TABS = [
   {id:'resumen', label:'Resumen', group:'Hoy'},
   {id:'alertas', label:'Alertas', group:'Hoy'},
   {id:'calendario', label:'Calendario', group:'Hoy'},
+  {id:'agenda', label:'Mi agenda', group:'Hoy'},
   {id:'mensajes', label:'Mensajes del día', group:'Hoy'},
   {id:'miFicha', label:'Mi ficha', group:'Hoy'},
   {id:'pacientes', label:'Pacientes', group:'Atención'},
@@ -4659,7 +4746,8 @@ function renderPanel(){
     case 'finanzas': p.innerHTML = viewFinanzas(); break;
     case 'metaMes': p.innerHTML = viewMetaMes(); break;
     case 'graficos': p.innerHTML = viewGraficos(); break;
-    case 'calendario': p.innerHTML = viewCalendario(); break;
+    case 'calendario': p.innerHTML = viewCalendario(); ubicarCalendario(); break;
+    case 'agenda': p.innerHTML = viewAgenda(); break;
     case 'ideas': p.innerHTML = viewIdeas(); break;
     case 'historia': p.innerHTML = viewHistoria(); break;
     case 'miFicha': p.innerHTML = viewMiFicha(); break;
@@ -4793,6 +4881,141 @@ function toggleForm(id){
       if(primero) primero.focus({preventScroll:true});
     }, 40);
   }
+}
+
+/* ===== Lo escrito no se pierde =====
+   Luis lo pidió el 29/12/2026: «estoy registrando, me voy a WhatsApp a otra
+   ventana, regreso y lo que escribí se borró». En el celular pasa seguido:
+   el navegador cierra la pestaña de fondo para liberar memoria y al volver
+   la abre de cero. Por eso cada formulario de registro guarda lo que lleva
+   escrito, mientras se escribe, en el sessionStorage de esa pestaña (que
+   sobrevive a esa recarga y se borra al cerrarla: son datos de pacientes y
+   no se dejan guardados en la computadora). Si el formulario desaparece sin
+   haberse guardado ni cancelado, sale un aviso para recuperarlo.
+   Solo registros NUEVOS: recuperar una edición sin saber qué fila se editaba
+   crearía un duplicado. Guardar o Cancelar pasan por toggleForm(), y ahí se
+   borra el borrador. */
+const CLAVE_BORRADOR = 'centroPsicologico_borrador';
+const FORMS_CON_BORRADOR = {
+  apptForm:    {edita: () => editingApptId, extra: () => ({personaNueva: personaNuevaEnCita}),
+                despues: x => { if(x && x.personaNueva) abrirPersonaNuevaEnCita(); }},
+  patientForm: {edita: () => editingPatientId},
+  profForm:    {edita: () => editingProfId,
+                extra: () => ({turnos: WEEK_DAYS_META.map(d => turnosEnEdicion['prf' + d.key] || null)}),
+                despues: x => { if(x && x.turnos) WEEK_DAYS_META.forEach((d, i) => { if(x.turnos[i]) turnosEnEdicion['prf' + d.key] = x.turnos[i]; }); }},
+  practForm:   {edita: () => editingPractId,
+                extra: () => ({turnos: WEEK_DAYS_META.map(d => turnosEnEdicion['ptf' + d.key] || null)}),
+                despues: x => { if(x && x.turnos) WEEK_DAYS_META.forEach((d, i) => { if(x.turnos[i]) turnosEnEdicion['ptf' + d.key] = x.turnos[i]; }); }},
+  payForm:     {edita: () => editingPaymentId},
+  expForm:     {edita: () => editingExpenseId},
+  calForm:     {edita: () => editingCalEventId},
+  tallerForm:  {edita: () => editingTallerId},
+  svcForm:     {edita: () => editingServiceId},
+};
+function leerBorrador(){ try{ return JSON.parse(sessionStorage.getItem(CLAVE_BORRADOR) || 'null'); }catch(e){ return null; } }
+function quitarBorrador(){ try{ sessionStorage.removeItem(CLAVE_BORRADOR); }catch(e){} esconderAvisoDeBorrador(); }
+function camposDelFormulario(form){
+  return [...form.querySelectorAll('input[id], select[id], textarea[id]')]
+    .filter(el => !/^(file|password|button|submit)$/i.test(el.type || ''))
+    .filter(el => !/_rap[A-Z]/.test(el.id));   // el horario rápido no se reaplica al recuperar: pisaría lo cambiado a mano
+}
+let temporizadorBorrador = null;
+function programarBorrador(e){
+  const el = e.target;
+  if(!el || !el.closest) return;
+  const form = el.closest('.formpanel.open');
+  if(!form || !FORMS_CON_BORRADOR[form.id]) return;
+  clearTimeout(temporizadorBorrador);
+  // Después de los onchange propios del formulario, que actualizan su estado.
+  temporizadorBorrador = setTimeout(() => guardarBorrador(form), 400);
+}
+function guardarBorrador(form){
+  const cfg = FORMS_CON_BORRADOR[form.id];
+  if(!cfg || !form.classList.contains('open') || modoVistaPrevia) return;
+  if(cfg.edita && cfg.edita()) return;
+  const campos = {};
+  let algo = false;
+  camposDelFormulario(form).forEach(el => {
+    if(el.type === 'checkbox' || el.type === 'radio') campos[el.id] = {c: el.checked};
+    else { campos[el.id] = {v: el.value}; if(el.value && el.type !== 'hidden' && el.tagName !== 'SELECT' && el.type !== 'date' && el.type !== 'time') algo = true; }
+  });
+  if(!algo) return;   // un formulario recién abierto, sin nada escrito, no es un borrador
+  const h = form.querySelector('h3, h2');
+  const d = {form: form.id, tab: currentTab, campos, en: Date.now(),
+    titulo: h ? h.textContent.trim().slice(0, 60) : 'un registro',
+    usuario: usuarioDelPanel && usuarioDelPanel.id || '',
+    extra: cfg.extra ? cfg.extra() : null};
+  try{ sessionStorage.setItem(CLAVE_BORRADOR, JSON.stringify(d)); }catch(e){}
+}
+document.addEventListener('input', programarBorrador, true);
+document.addEventListener('change', programarBorrador, true);
+
+// Guardar y Cancelar cierran el formulario por aquí: el borrador ya no hace falta.
+const renderPanelSinBorrador = renderPanel;
+renderPanel = function(){ const r = renderPanelSinBorrador.apply(this, arguments); try{ revisarBorradorPendiente(); }catch(e){} return r; };
+const toggleFormSinBorrador = toggleForm;
+toggleForm = function(id){
+  const el = document.getElementById(id);
+  const estabaAbierto = !!(el && el.classList.contains('open'));
+  const r = toggleFormSinBorrador(id);
+  const d = leerBorrador();
+  if(estabaAbierto && d && d.form === id) quitarBorrador();
+  return r;
+};
+
+let borradorAvisado = 0;
+function esconderAvisoDeBorrador(){ const a = document.getElementById('avisoBorrador'); if(a) a.remove(); }
+/* Después de cada dibujo: si hay algo a medio escribir y su formulario ya no
+   está abierto, se ofrece recuperarlo (una vez por borrador). */
+function revisarBorradorPendiente(){
+  const d = leerBorrador();
+  if(!d){ esconderAvisoDeBorrador(); return; }
+  const f = document.getElementById(d.form);
+  if(f && f.classList.contains('open')){ esconderAvisoDeBorrador(); return; }
+  if(Date.now() - d.en > 12 * 3600000){ quitarBorrador(); return; }
+  const yo = usuarioDelPanel && usuarioDelPanel.id || '';
+  if(String(d.usuario || '') !== String(yo)){ quitarBorrador(); return; }
+  if(borradorAvisado === d.en || document.getElementById('avisoBorrador')) return;
+  borradorAvisado = d.en;
+  const min = Math.max(1, Math.round((Date.now() - d.en) / 60000));
+  const a = document.createElement('div');
+  a.id = 'avisoBorrador';
+  a.setAttribute('role', 'status');
+  a.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:4000;max-width:min(560px,94vw);'
+    + 'background:var(--card,#fff);border:2px solid var(--primary);border-radius:12px;padding:12px 14px;'
+    + 'box-shadow:0 8px 28px rgba(0,0,0,.18);display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+  a.innerHTML = `<span style="flex:1;min-width:200px">📝 Tienes <b>${esc(d.titulo)}</b> a medio llenar
+      (hace ${min} min). ¿Lo recuperas?</span>
+    <button class="btn small" onclick="recuperarBorrador()">Recuperar</button>
+    <button class="btn small secondary" onclick="quitarBorrador()">Descartar</button>`;
+  document.body.appendChild(a);
+}
+function recuperarBorrador(){
+  const d = leerBorrador();
+  esconderAvisoDeBorrador();
+  if(!d) return;
+  const cfg = FORMS_CON_BORRADOR[d.form] || {};
+  if(d.tab && currentTab !== d.tab) goTab(d.tab);
+  setTimeout(() => {
+    const form = document.getElementById(d.form);
+    if(!form){ showToast('No se pudo abrir el formulario. Lo escrito sigue guardado.', false); return; }
+    if(!form.classList.contains('open')) toggleFormSinBorrador(d.form);
+    if(cfg.despues) cfg.despues(d.extra);
+    const poner = conEventos => Object.entries(d.campos || {}).forEach(([id, x]) => {
+      const el = document.getElementById(id);
+      if(!el || !form.contains(el)) return;
+      if('c' in x){ if(el.checked !== x.c){ el.checked = x.c; if(conEventos) el.dispatchEvent(new Event('change', {bubbles: true})); } }
+      else if(el.value !== x.v){
+        el.value = x.v;
+        if(conEventos) el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+      }
+    });
+    poner(true);
+    // Lo que algún campo haya rellenado solo al recibir el evento no pisa lo escrito.
+    setTimeout(() => { poner(false); if(cfg.despues && d.extra && d.extra.turnos) WEEK_DAYS_META.forEach(x => pintarTurnosDe(d.form === 'profForm' ? 'prf' : 'ptf', x.key)); }, 450);
+    form.scrollIntoView({block: 'start', behavior: 'smooth'});
+    showToast('Listo: recuperamos lo que estabas escribiendo.');
+  }, 60);
 }
 
 /* ===================== UTIL ===================== */
@@ -15800,6 +16023,7 @@ function viewProfesionales(){
       <p class="hint">Marca los días que trabaja en el centro y su rango de horas. Los días sin marcar se consideran NO disponibles para agendarle pacientes.
         Si sale y vuelve el mismo día (por ejemplo, porque trabaja en otro centro), usa <b>+ otro turno</b>: las horas del medio quedan como no disponibles.
         <button type="button" class="btn small secondary" onclick="copiarPrimerDiaDe('prf')">Copiar el primer día a los demás marcados</button></p>
+      ${horarioRapidoHTML('prf')}
       <div class="tablewrap">
         <table>
           <tr><th>Día</th><th>Trabaja</th><th>Horas en que está con nosotros</th></tr>
@@ -19147,6 +19371,7 @@ function viewPracticantes(){
 
       <h3 style="margin-top:16px">Cronograma semanal (se repite cada semana)</h3>
       <p class="hint">Marca los días que asiste y su horario — con esto el sistema calcula sus horas acumuladas de práctica automáticamente.</p>
+      ${horarioRapidoHTML('ptf')}
       <div class="tablewrap">
         <table>
           <tr><th>Día</th><th>Asiste</th><th>Horas en que asiste</th></tr>
@@ -21920,10 +22145,43 @@ function exportExpensesCSV(){
 let calVista = 'semana';           // 'semana' | 'mes' | 'dia' | 'cumples'
 let calFecha = null;               // AAAA-MM-DD de referencia
 let calProf  = '';                 // '' = todas (solo quien ve todo el centro)
+/* Los colores del logo de MAGUSA (MARCA_DOC), uno por estado. Luis lo
+   pidió el 29/12/2026: más colorido y con la marca del centro. Lo que está
+   por pasar va en oro, lo confirmado en petróleo, lo atendido en verde
+   agua, lo cancelado en coral. */
 const CAL_COLOR = {
-  'Programada':'var(--primary)', 'Confirmada':'var(--ok)', 'Completada':'#7C8C94',
-  'Cancelada':'var(--alert)', 'Reprogramada':'var(--accent)', 'No asistió':'#C078A8',
+  'Programada':'#D8A854', 'Confirmada':'#24546C', 'Completada':'#3E8E6E',
+  'Cancelada':'#F06C60', 'Reprogramada':'#B490C0', 'No asistió':'#C078A8',
 };
+const CAL_COLOR_EXTERNA = '#3C6C78', CAL_COLOR_ACTIVIDAD = '#24546C';
+
+/* ===== Feriados del Perú =====
+   Los nacionales que fija la ley, con Jueves y Viernes Santo calculados
+   desde la Pascua de cada año. Los días no laborables que el Gobierno
+   decreta aparte no están: cambian cada año y se anuncian con poca
+   anticipación. */
+function pascuaDe(anio){
+  const a = anio % 19, b = Math.floor(anio / 100), c = anio % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(anio, mes - 1, dia);
+}
+const FERIADOS_FIJOS = [['01-01','Año Nuevo'],['05-01','Día del Trabajo'],['06-07','Batalla de Arica y Día de la Bandera'],
+  ['06-29','San Pedro y San Pablo'],['07-23','Día de la Fuerza Aérea'],['07-28','Fiestas Patrias'],['07-29','Fiestas Patrias'],
+  ['08-06','Batalla de Junín'],['08-30','Santa Rosa de Lima'],['10-08','Combate de Angamos'],['11-01','Todos los Santos'],
+  ['12-08','Inmaculada Concepción'],['12-09','Batalla de Ayacucho'],['12-25','Navidad']];
+const feriadosPorAnio = {};
+function feriadosPeru(anio){
+  if(feriadosPorAnio[anio]) return feriadosPorAnio[anio];
+  const f = {};
+  FERIADOS_FIJOS.forEach(([md, nombre]) => { f[anio + '-' + md] = nombre; });
+  const p = pascuaDe(anio);
+  const antes = n => { const d = new Date(p); d.setDate(d.getDate() - n); return isoDe(d); };
+  f[antes(3)] = 'Jueves Santo'; f[antes(2)] = 'Viernes Santo';
+  return feriadosPorAnio[anio] = f;
+}
+function feriadoDe(iso){ return iso ? (feriadosPeru(Number(iso.slice(0, 4)))[iso] || '') : ''; }
 const CAL_ALTO_HORA = 56;          // px por hora en semana y día
 
 // isoDe(fecha) es la misma de los períodos de pago (más arriba): acepta
@@ -21941,7 +22199,10 @@ function citasDelCalendario(){
   const afuera = (DB.atencionesExternas || []).filter(x => x.date && x.time
       && x.status !== 'Cancelada' && (!calProf || x.professionalId === calProf))
     .map(x => ({...x, externa: true}));
-  return [...citas, ...afuera];
+  // Lo que la persona anotó en su agenda (solo lo suyo, db: agenda_<usuario>).
+  const mias = (DB.miAgenda || []).filter(x => x.date && x.start && x.end)
+    .map(x => ({...x, actividad: true, time: x.start}));
+  return [...citas, ...afuera, ...mias];
 }
 
 function cumpleanosDelDia(iso){
@@ -21955,7 +22216,8 @@ function cumpleanosDelDia(iso){
    otro: si no, la segunda sesión de las 3 quedaba escondida debajo. */
 function carrilesDelDia(citas, dura){
   const ev = citas.map(a => ({a, ini: minutosDe(a.time),
-                              fin: minutosDe(a.time) + (a.externa ? durExterna(a) : dura)}))
+                              fin: a.actividad ? Math.max(minutosDe(a.end), minutosDe(a.time) + 15)
+                                 : minutosDe(a.time) + (a.externa ? durExterna(a) : dura)}))
                   .sort((x, y) => x.ini - y.ini);
   const grupos = []; let g = null;
   ev.forEach(e => {
@@ -21980,6 +22242,11 @@ function bloqueDeCita(e, desdeMin){
   const alto = Math.max(22, (e.fin - e.ini) / 60 * CAL_ALTO_HORA - 2);
   const ancho = 100 / e.carriles;
   const pos = `top:${top}px;height:${alto}px;left:calc(${e.carril * ancho}% + 2px);width:calc(${ancho}% - 4px)`;
+  if(a.actividad){
+    return `<div class="calCita actividad" style="${pos}" title="${esc(a.start + ' a ' + a.end + ' · ' + a.title + (a.note ? ' · ' + a.note : ''))}"
+        onclick="currentTab='agenda'; renderTabs(); agendaFecha='${a.date}'; renderPanel(); setTimeout(() => editarActividad('${a.id}'), 60)">
+      <b>📝 ${esc(a.start)} ${esc(a.title)}</b>${alto > 34 && a.note ? `<span>${esc(a.note)}</span>` : ''}</div>`;
+  }
   if(a.externa){
     // La dueña ve a quién atiende y puede abrirla; administración ve
     // quién del equipo y a quién; recepción, solo quién está ocupada.
@@ -22012,10 +22279,12 @@ function bloqueDeCita(e, desdeMin){
 function cuadriculaDeHoras(dias){
   const dura = Number((DB.centerInfo || {}).sessionMinutes || 60);
   const citas = citasDelCalendario().filter(a => dias.includes(a.date) && a.time);
-  // Las horas que se muestran: de 8 a 20, estiradas si hay citas fuera.
-  let desde = 8 * 60, hasta = 20 * 60;
-  citas.forEach(a => { desde = Math.min(desde, Math.floor(minutosDe(a.time) / 60) * 60);
-                       hasta = Math.max(hasta, Math.ceil((minutosDe(a.time) + (a.externa ? durExterna(a) : dura)) / 60) * 60); });
+  // Las 24 horas (Luis, 29/12/2026): con pacientes del extranjero se
+  // atiende a la 1 o a las 4 de la mañana. Para no obligar a bajar desde
+  // la medianoche, al abrir se ubica en las 7 (o antes, si hay algo antes).
+  const desde = 0, hasta = 24 * 60;
+  const primera = citas.reduce((m, a) => Math.min(m, minutosDe(a.time)), 7 * 60);
+  const ubicarEn = Math.max(0, Math.floor(primera / 60) * 60 - 30) / 60 * CAL_ALTO_HORA;
   const horas = []; for(let m = desde; m < hasta; m += 60) horas.push(m);
   const hoy = todayISO();
   const cols = `56px repeat(${dias.length}, minmax(${dias.length > 1 ? 110 : 260}px, 1fr))`;
@@ -22025,9 +22294,10 @@ function cuadriculaDeHoras(dias){
   const cab = `<div class="calCab" style="grid-template-columns:${cols}"><div></div>${dias.map(iso => {
     const d = fechaDeIso(iso);
     const cumple = cumpleanosDelDia(iso);
-    return `<div class="${iso === hoy ? 'hoy' : ''}"><b>${d.getDate()}</b>${
+    const fer = feriadoDe(iso);
+    return `<div class="${iso === hoy ? 'hoy' : ''}${fer ? ' feriado' : ''}"><b>${d.getDate()}</b>${
       d.toLocaleDateString('es-PE', {weekday: 'short'})}${cumple.length
-      ? ` <span title="Cumpleaños: ${esc(cumple.join(', '))}">🎂</span>` : ''}</div>`;
+      ? ` <span title="Cumpleaños: ${esc(cumple.join(', '))}">🎂</span>` : ''}${fer ? `<span class="fer" title="Feriado: ${esc(fer)}">Feriado · ${esc(fer)}</span>` : ''}</div>`;
   }).join('')}</div>`;
 
   const cuerpo = `<div class="calCuerpo" style="grid-template-columns:${cols};--h-hora:${CAL_ALTO_HORA}px">
@@ -22040,11 +22310,11 @@ function cuadriculaDeHoras(dias){
               onclick="nuevaCitaDesdeCalendario('${iso}','${String(m / 60).padStart(2, '0')}:00')"></div>`).join('') : '';
       const linea = iso === hoy && minAhora >= desde && minAhora <= hasta
         ? `<div class="calAhora" style="top:${(minAhora - desde) / 60 * CAL_ALTO_HORA}px"></div>` : '';
-      return `<div class="calDia${iso === hoy ? ' hoy' : ''}" style="height:${horas.length * CAL_ALTO_HORA}px">
+      return `<div class="calDia${iso === hoy ? ' hoy' : ''}${feriadoDe(iso) ? ' feriado' : ''}" style="height:${horas.length * CAL_ALTO_HORA}px">
         ${huecos}${carrilesDelDia(delDia, dura).map(e => bloqueDeCita(e, desde)).join('')}${linea}</div>`;
     }).join('')}
   </div>`;
-  return `<div class="calGrilla">${cab}${cuerpo}</div>`;
+  return `<div class="calGrilla conHoras" id="calGrillaHoras" data-ubicar="${ubicarEn}">${cab}${cuerpo}</div>`;
 }
 
 function vistaDeMes(iso){
@@ -22062,11 +22332,14 @@ function vistaDeMes(iso){
     ${visibles.map(d => {
       const delDia = citas.filter(a => a.date === d).sort((x, y) => String(x.time).localeCompare(String(y.time)));
       const cumple = cumpleanosDelDia(d);
-      return `<div class="celda${d.slice(0, 7) !== mes ? ' fuera' : ''}${d === hoy ? ' hoy' : ''}"
+      const fer = feriadoDe(d), dsem = fechaDeIso(d).getDay();
+      return `<div class="celda${d.slice(0, 7) !== mes ? ' fuera' : ''}${d === hoy ? ' hoy' : ''}${fer ? ' feriado' : dsem === 0 ? ' domingo' : dsem === 6 ? ' sabado' : ''}"
           onclick="calVista='dia'; calFecha='${d}'; renderPanel();" title="Ver el día">
         <span class="num">${Number(d.slice(8))}</span>${cumple.length ? ` <span title="Cumpleaños: ${esc(cumple.join(', '))}">🎂</span>` : ''}
+        ${fer ? `<span class="fer">${esc(fer)}</span>` : ''}
         ${delDia.slice(0, 3).map(a => {
-          if(a.externa) return `<div class="item" style="--c:#B490C0" title="${esc(a.consultorio)}">${
+          if(a.actividad) return `<div class="item" style="--c:${CAL_COLOR_ACTIVIDAD}" title="${esc(a.title)}">📝 ${esc(a.start)} ${esc(a.title)}</div>`;
+          if(a.externa) return `<div class="item" style="--c:${CAL_COLOR_EXTERNA}" title="${esc(a.consultorio)}">${
             esc(a.time)} ${esc(nombreCortoDeConsultorio(a.consultorio))}</div>`;
           const p = DB.patients.find(x => x.id === a.patientId);
           return `<div class="item" style="--c:${esCitaAjena(a) ? '#8a97a0' : (CAL_COLOR[a.status] || 'var(--primary)')}">${
@@ -22142,13 +22415,271 @@ function viewCalendario(){
         ${profs.map(p => `<option value="${p.id}"${calProf === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
       </select>` : ''}
       ${barraVistas}
+      <span class="calExportar">${botonesDeExportar('calExport', 'Calendario ' + titulo)}</span>
     </div>
-    ${cuerpo}
+    <div id="calExport"><div class="calTituloExport" style="display:none;font-weight:700;font-size:18px;margin:0 0 8px">${esc(titulo)}</div>${cuerpo}
     <div class="calLeyenda">${Object.entries(CAL_COLOR).map(([k, c]) =>
       `<span style="--c:${c}"><i></i>${k}</span>`).join('')}
+      <span style="--c:${CAL_COLOR_EXTERNA}"><i></i>Otro consultorio</span>
+      <span style="--c:${CAL_COLOR_ACTIVIDAD}"><i></i>📝 Mi actividad</span>
+      <span style="--c:#F06C60"><i></i>Feriado</span>
       <span style="--c:#8a97a0"><i></i>Ocupado (otra profesional)</span>
       ${puedo('citas.editar') && calVista !== 'mes' ? '<span class="hint">Toca un espacio vacío para agendar ahí.</span>' : ''}
+    </div></div>`;
+}
+/* Al abrir la semana o el día, la cuadrícula de 24 horas se ubica en las 7. */
+function ubicarCalendario(){
+  const g = document.getElementById('calGrillaHoras');
+  if(g && !g.dataset.ubicado){ g.scrollTop = Number(g.dataset.ubicar || 0); g.dataset.ubicado = '1'; }
+}
+
+/* ===== Imprimir, PDF e imagen =====
+   Luis lo pidió el 29/12/2026: que la psicóloga pueda sacar su agenda y su
+   calendario en papel, en PDF o como imagen para mandarla por WhatsApp.
+   Se fotografía una copia sin el límite de alto (la cuadrícula de 24 horas
+   tiene su propio scroll y la foto saldría cortada en la parte visible). */
+function botonesDeExportar(id, nombre){
+  const n = esc(String(nombre).replace(/'/g, ''));
+  return `<button class="btn small secondary" onclick="exportarVista('${id}','${n}','print')" title="Imprimir">🖨 Imprimir</button>
+    <button class="btn small secondary" onclick="exportarVista('${id}','${n}','pdf')" title="Descargar en PDF">📄 PDF</button>
+    <button class="btn small secondary" onclick="exportarVista('${id}','${n}','png')" title="Descargar como imagen">🖼 Imagen</button>`;
+}
+async function capturarParaExportar(id){
+  const el = document.getElementById(id);
+  if(!el) throw new Error('No hay nada que exportar en esta pantalla.');
+  const ancho = Math.max(el.scrollWidth, 980);
+  const caja = document.createElement('div');
+  caja.style.cssText = `position:fixed;left:-20000px;top:0;width:${ancho}px;background:#fff;padding:18px;color:#1f2430`;
+  const copia = el.cloneNode(true);
+  copia.removeAttribute('id');
+  copia.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+  copia.querySelectorAll('.calGrilla').forEach(g => { g.style.maxHeight = 'none'; g.style.overflow = 'visible'; });
+  copia.querySelectorAll('.calTituloExport').forEach(x => { x.style.display = 'block'; });
+  copia.querySelectorAll('.noExportar').forEach(x => x.remove());
+  const marca = document.createElement('div');
+  marca.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 12px;font-weight:700;font-size:15px;color:#24546C';
+  marca.innerHTML = `<img src="${CENTER_LOGO_DATA_URL}" alt="" style="width:38px;height:auto">${esc(((DB.centerInfo || {}).nombre_comercial) || (DB.centerInfo || {}).name || 'Centro Psicológico')}`;
+  caja.appendChild(marca);
+  caja.appendChild(copia);
+  document.body.appendChild(caja);
+  // html2canvas 1.4 no entiende los colores de color-mix() (el navegador los da
+  // como «color(srgb …)»): en la copia se pasan a rgba antes de la foto.
+  const aRgba = v => v.replace(/color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.e-]+))?\)/g,
+    (m, r, g, b, a) => `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a === undefined ? 1 : a})`);
+  const PROPS = ['color', 'backgroundColor', 'backgroundImage', 'borderTopColor', 'borderRightColor', 'borderBottomColor',
+    'borderLeftColor', 'outlineColor', 'boxShadow', 'textDecorationColor'];
+  const aclarar = (doc, raiz) => [raiz, ...raiz.querySelectorAll('*')].forEach(n => {
+    const cs = doc.defaultView.getComputedStyle(n);
+    PROPS.forEach(p => { const v = cs[p]; if(v && v.indexOf('color(') >= 0) n.style[p] = aRgba(v); });
+  });
+  try{ return await html2canvas(caja, {scale: 2, backgroundColor: '#ffffff', useCORS: true, onclone: (doc, el) => aclarar(doc, el)}); }
+  finally{ caja.remove(); }
+}
+async function exportarVista(id, nombre, modo){
+  if(typeof html2canvas === 'undefined' || (modo === 'pdf' && typeof window.jspdf === 'undefined')){
+    alert('No se pudo cargar la herramienta para exportar. Revisa tu internet y vuelve a intentarlo.'); return;
+  }
+  // La ventana de impresión se abre antes de la foto: si se abre después,
+  // el navegador la toma como emergente no pedida y la bloquea.
+  const w = modo === 'print' ? window.open('', '_blank') : null;
+  if(modo === 'print' && !w){ alert('El navegador bloqueó la ventana para imprimir. Permite las ventanas emergentes de esta página.'); return; }
+  if(w) w.document.write('<p style="font-family:sans-serif;padding:20px">Preparando para imprimir…</p>');
+  showToast('Preparando…');
+  let lienzo;
+  try{ lienzo = await capturarParaExportar(id); }
+  catch(e){ if(w) w.close(); alert('No se pudo preparar: ' + e.message); return; }
+  const archivo = String(nombre).replace(/[\\/:*?"<>|]+/g, '-').trim() || 'agenda';
+  if(modo === 'png'){
+    const a = document.createElement('a');
+    a.href = lienzo.toDataURL('image/png'); a.download = archivo + '.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    return;
+  }
+  const img = lienzo.toDataURL('image/jpeg', 0.92);
+  if(modo === 'print'){
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(archivo)}</title>
+      <style>@page{margin:8mm}body{margin:0}img{width:100%;display:block}</style></head>
+      <body><img src="${img}" onload="setTimeout(function(){window.print()},250)"><\/body><\/html>`);
+    w.document.close();
+    return;
+  }
+  const { jsPDF } = window.jspdf;
+  const horizontal = lienzo.width > lienzo.height * 0.9;
+  const pdf = new jsPDF({unit: 'pt', format: 'a4', orientation: horizontal ? 'landscape' : 'portrait'});
+  const W = pdf.internal.pageSize.getWidth() - 40, H = pdf.internal.pageSize.getHeight() - 40;
+  const escala = W / lienzo.width, porHoja = Math.floor(H / escala);
+  for(let y = 0, i = 0; y < lienzo.height; y += porHoja, i++){
+    const corte = document.createElement('canvas');
+    corte.width = lienzo.width; corte.height = Math.min(porHoja, lienzo.height - y);
+    const cx = corte.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, corte.width, corte.height);
+    cx.drawImage(lienzo, 0, y, lienzo.width, corte.height, 0, 0, lienzo.width, corte.height);
+    if(i) pdf.addPage();
+    pdf.addImage(corte.toDataURL('image/jpeg', 0.92), 'JPEG', 20, 20, W, corte.height * escala);
+  }
+  pdf.save(archivo + '.pdf');
+}
+
+/* ===== Mi agenda =====
+   Luis lo pidió el 29/12/2026: una agenda donde la psicóloga vea su día,
+   su semana o su mes en lista —sus citas, lo que atiende en otro
+   consultorio, los feriados— y anote sus propias actividades (un curso,
+   una reunión, una supervisión). Las actividades son de cada persona: el
+   servidor guarda una agenda por usuario (`miAgenda` → agenda_<usuario>)
+   y nadie más la ve. Se muestran también en el Calendario, en su hora. No
+   bloquean la agenda de citas: son una nota con hora, no una reserva. */
+let agendaVista = 'semana';        // 'dia' | 'semana' | 'mes'
+let agendaFecha = null;
+let agendaProf = null;             // null = la suya (o todas, si administra sin ficha)
+let actividadEnEdicion = null;     // id de la actividad del formulario, o '' si es nueva
+
+function diasDeLaAgenda(){
+  if(agendaVista === 'dia') return [agendaFecha];
+  if(agendaVista === 'mes'){
+    const d = fechaDeIso(agendaFecha.slice(0, 8) + '01'), dias = [];
+    const mes = d.getMonth();
+    while(d.getMonth() === mes){ dias.push(isoDe(d)); d.setDate(d.getDate() + 1); }
+    return dias;
+  }
+  const lun = lunesDe(agendaFecha); const dias = [];
+  for(let i = 0; i < 7; i++) dias.push(sumarDias(lun, i));
+  return dias;
+}
+function moverAgenda(paso){
+  if(paso === 0) agendaFecha = todayISO();
+  else if(agendaVista === 'mes'){ const d = fechaDeIso(agendaFecha); d.setDate(1); d.setMonth(d.getMonth() + paso); agendaFecha = isoDe(d); }
+  else agendaFecha = sumarDias(agendaFecha, paso * (agendaVista === 'dia' ? 1 : 7));
+  renderPanel();
+}
+function tituloDeAgenda(dias){
+  const f = iso => fechaDeIso(iso);
+  if(agendaVista === 'dia'){ const t = f(dias[0]).toLocaleDateString('es-PE', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'}); return t.charAt(0).toUpperCase() + t.slice(1); }
+  if(agendaVista === 'mes'){ const t = f(dias[0]).toLocaleDateString('es-PE', {month: 'long', year: 'numeric'}); return t.charAt(0).toUpperCase() + t.slice(1); }
+  const a = f(dias[0]), b = f(dias[6]), mes = d => d.toLocaleDateString('es-PE', {month: 'long'});
+  return a.getMonth() === b.getMonth() ? `${a.getDate()} al ${b.getDate()} de ${mes(b)} de ${b.getFullYear()}`
+    : `${a.getDate()} de ${mes(a)} al ${b.getDate()} de ${mes(b)} de ${b.getFullYear()}`;
+}
+function itemsDeAgenda(iso, profId){
+  const dura = Number((DB.centerInfo || {}).sessionMinutes || 60);
+  const items = [];
+  (DB.appointments || []).forEach(a => {
+    if(a.date !== iso || !a.time || esCitaAjena(a)) return;
+    if(profId && a.professionalId !== profId) return;
+    const p = DB.patients.find(x => x.id === a.patientId);
+    const pr = DB.professionals.find(x => x.id === a.professionalId);
+    items.push({ini: a.time, fin: horaDeMinutos(minutosDe(a.time) + dura), color: CAL_COLOR[a.status] || '#24546C',
+      apagada: a.status === 'Cancelada' || a.status === 'Reprogramada',
+      texto: `<b>${esc(p ? p.name : 'Paciente')}</b> · ${esc(a.status)}${a.modality ? ' · ' + esc(a.modality) : ''}${a.room ? ' · ' + esc(a.room) : ''}${!profId && pr ? ' · ' + esc(nombreDePila(pr.name)) : ''}`,
+      onclick: `abrirCitaDesdeCalendario('${a.id}')`});
+  });
+  (DB.atencionesExternas || []).forEach(x => {
+    if(x.date !== iso || !x.time || x.status === 'Cancelada') return;
+    if(profId && x.professionalId !== profId) return;
+    items.push({ini: x.time, fin: horaDeMinutos(minutosDe(x.time) + durExterna(x)), color: CAL_COLOR_EXTERNA,
+      texto: `<b>En ${esc(x.consultorio || 'otro consultorio')}</b>${x.nombre && !x.ajena ? ' · ' + esc(x.nombre) : ''}${x.modalidad ? ' · ' + esc(x.modalidad) : ''}`});
+  });
+  (DB.miAgenda || []).forEach(x => {
+    if(x.date !== iso) return;
+    items.push({ini: x.start, fin: x.end, color: CAL_COLOR_ACTIVIDAD, actividad: x.id,
+      texto: `<b>📝 ${esc(x.title)}</b>${x.note ? ' · ' + esc(x.note) : ''}`});
+  });
+  return items.sort((a, b) => String(a.ini).localeCompare(String(b.ini)));
+}
+function viewAgenda(){
+  if(!agendaFecha) agendaFecha = todayISO();
+  const mia = miFichaDeProfesional();
+  if(agendaProf === null) agendaProf = mia ? mia.id : '';
+  const dias = diasDeLaAgenda(), titulo = tituloDeAgenda(dias), hoy = todayISO();
+  const profs = puedo('ver.todo') ? (DB.professionals || []).filter(p => p.active !== false) : [];
+  const vistas = [['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes']];
+  let total = 0;
+  const bloques = dias.map(iso => {
+    const items = itemsDeAgenda(iso, agendaProf);
+    const fer = feriadoDe(iso), dsem = fechaDeIso(iso).getDay();
+    total += items.length;
+    // En la semana y el mes, un día sin nada se muestra en una sola línea.
+    const fecha = fechaDeIso(iso).toLocaleDateString('es-PE', {weekday: 'long', day: 'numeric', month: 'long'});
+    return `<div class="agDia${iso === hoy ? ' hoy' : ''}${fer ? ' feriado' : dsem === 0 ? ' domingo' : ''}">
+      <div class="cab"><span>${esc(fecha.charAt(0).toUpperCase() + fecha.slice(1))}${iso === hoy ? ' · Hoy' : ''}</span>
+        <span style="font-weight:600;font-size:12.5px">${fer ? '🇵🇪 Feriado: ' + esc(fer) : items.length ? items.length + (items.length === 1 ? ' actividad' : ' actividades') : ''}
+        <button class="btn small secondary noExportar" style="margin-left:6px" onclick="nuevaActividad('${iso}')" title="Anotar una actividad este día">+ Anotar</button></span></div>
+      ${items.length ? items.map(x => `<div class="agItem${x.apagada ? ' apagada' : ''}" style="--c:${x.color}">
+          <span class="h">${esc(x.ini)}${x.fin ? ' – ' + esc(x.fin) : ''}</span>
+          <span style="flex:1;${x.onclick ? 'cursor:pointer' : ''}" ${x.onclick ? `onclick="${x.onclick}"` : ''}>${x.texto}</span>
+          ${x.actividad ? `<span class="noExportar" style="white-space:nowrap">
+            <button class="btn small secondary" onclick="editarActividad('${x.actividad}')" aria-label="Editar" title="Editar">✏</button>
+            <button class="btn small danger" onclick="borrarActividad('${x.actividad}')" aria-label="Eliminar" title="Eliminar">🗑</button></span>` : ''}
+        </div>`).join('') : `<div class="agItem" style="--c:transparent"><span class="hint">Libre</span></div>`}
     </div>`;
+  }).join('');
+  return `
+    <div class="calBarra">
+      <button class="btn small secondary" onclick="moverAgenda(0)">Hoy</button>
+      <button class="btn small secondary" onclick="moverAgenda(-1)" aria-label="Anterior">‹</button>
+      <button class="btn small secondary" onclick="moverAgenda(1)" aria-label="Siguiente">›</button>
+      <span class="calTitulo">${esc(titulo)}</span>
+      ${profs.length > 1 ? `<select style="width:auto" onchange="agendaProf=this.value; renderPanel();">
+        <option value="">Todas las profesionales</option>
+        ${profs.map(p => `<option value="${p.id}"${agendaProf === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+      </select>` : ''}
+      <div class="calVistas">${vistas.map(([v, t]) => `<button class="${agendaVista === v ? 'on' : ''}" onclick="agendaVista='${v}'; renderPanel();">${t}</button>`).join('')}</div>
+      <button class="btn small" onclick="nuevaActividad('${agendaVista === 'dia' ? agendaFecha : (dias.includes(hoy) ? hoy : dias[0])}')">+ Anotar actividad</button>
+      <span class="calExportar">${botonesDeExportar('agendaExport', 'Agenda ' + titulo)}</span>
+    </div>
+    <div id="agendaForm"></div>
+    <div id="agendaExport">
+      <div class="calTituloExport" style="display:none;font-weight:700;font-size:18px;margin:0 0 10px">Agenda · ${esc(titulo)}${
+        agendaProf ? ' · ' + esc((DB.professionals.find(p => p.id === agendaProf) || {}).name || '') : ''}</div>
+      ${bloques}
+      <p class="hint">${total ? `${total} en total.` : 'Sin nada anotado en estos días.'} Tus actividades 📝 las ves solo tú; también salen en el Calendario.</p>
+    </div>`;
+}
+function nuevaActividad(fecha){ actividadEnEdicion = ''; pintarFormularioDeActividad({date: fecha || todayISO(), start: '09:00', end: '10:00', title: '', note: ''}); }
+function editarActividad(id){
+  const x = (DB.miAgenda || []).find(a => a.id === id); if(!x) return;
+  actividadEnEdicion = id; pintarFormularioDeActividad(x);
+}
+function pintarFormularioDeActividad(x){
+  const caja = document.getElementById('agendaForm'); if(!caja) return;
+  caja.innerHTML = `<div class="card" style="margin:0 0 14px;border-left:5px solid ${CAL_COLOR_ACTIVIDAD}">
+    <h3 style="margin-top:0">${actividadEnEdicion ? 'Editar actividad' : 'Anotar una actividad'}</h3>
+    <div class="formgrid">
+      <div class="field"><label>Fecha</label><input type="date" id="ag_fecha" value="${esc(x.date)}"></div>
+      <div class="field"><label>Desde</label><input type="time" id="ag_desde" value="${esc(x.start)}"></div>
+      <div class="field"><label>Hasta</label><input type="time" id="ag_hasta" value="${esc(x.end)}"></div>
+      <div class="field" style="grid-column:1/-1"><label>¿Qué es?</label><input id="ag_titulo" maxlength="80" value="${esc(x.title)}" placeholder="Ej: Supervisión, curso, reunión de colegio"></div>
+      <div class="field" style="grid-column:1/-1"><label>Nota (opcional)</label><input id="ag_nota" maxlength="200" value="${esc(x.note || '')}"></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn" onclick="guardarActividad()">Guardar</button>
+      <button class="btn secondary" onclick="document.getElementById('agendaForm').innerHTML=''; actividadEnEdicion=null;">Cancelar</button>
+    </div></div>`;
+  caja.scrollIntoView({block: 'start', behavior: 'smooth'});
+  const t = document.getElementById('ag_titulo'); if(t) t.focus();
+}
+async function guardarActividad(){
+  const v = id => (document.getElementById(id) || {}).value || '';
+  const x = {date: v('ag_fecha'), start: v('ag_desde'), end: v('ag_hasta'), title: v('ag_titulo').trim(), note: v('ag_nota').trim()};
+  if(!x.date || !x.start || !x.end){ alert('Pon la fecha y las horas.'); return; }
+  if(x.end <= x.start){ alert('La hora de fin tiene que ser después de la de inicio.'); return; }
+  if(!x.title){ alert('Escribe qué es la actividad.'); return; }
+  const antes = (DB.miAgenda || []).slice();
+  if(actividadEnEdicion) DB.miAgenda = antes.map(a => a.id === actividadEnEdicion ? {...a, ...x} : a);
+  else DB.miAgenda = [...antes, {id: uid(), ...x}];
+  const ok = await setColl('miAgenda', DB.miAgenda);
+  if(ok === false){ DB.miAgenda = antes; showToast('No se pudo guardar la actividad.', false); return; }
+  actividadEnEdicion = null; agendaFecha = x.date;
+  showToast('Actividad guardada.');
+  renderPanel();
+}
+async function borrarActividad(id){
+  const x = (DB.miAgenda || []).find(a => a.id === id); if(!x) return;
+  if(!confirm(`¿Eliminar «${x.title}» del ${fmtFechaCorta(x.date)}?`)) return;
+  const antes = DB.miAgenda.slice();
+  DB.miAgenda = antes.filter(a => a.id !== id);
+  const ok = await setColl('miAgenda', DB.miAgenda, [id]);
+  if(ok === false){ DB.miAgenda = antes; showToast('No se pudo eliminar.', false); return; }
+  renderPanel();
 }
 
 function viewCumpleanos(){
@@ -35471,7 +36002,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-28b · consentimiento informado en una hoja';
+const PANEL_VERSION = 'v2026-12-29d · calendario 24 h con colores y feriados, Mi agenda y exportar';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

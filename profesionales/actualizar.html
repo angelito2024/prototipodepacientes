@@ -171,6 +171,23 @@ function pintar(r){
         semana. El centro solo te agenda dentro de estas horas.<br>
         <b>¿Sales y vuelves el mismo día?</b> Toca «+ otro turno»: por ejemplo, de 08:00 a 13:00
         y de 16:00 a 21:00. Las horas del medio quedan como no disponibles.</p>
+      <div style="border:1px dashed #cfd8d4;border-radius:10px;padding:10px;margin:8px 0 12px">
+        <b style="font-size:14px">Horario rápido</b>
+        <p class="pista" style="margin:2px 0 8px">Elige los días y el turno: el cuadro de abajo se llena solo. Las horas cámbialas solo si hace falta.</p>
+        <label for="rapDias">Días</label>
+        <select id="rapDias" onchange="horarioRapido()">
+          <option value="">— Elegir —</option>
+          ${Object.entries(DIAS_RAPIDOS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
+        <label for="rapTurno" style="margin-top:8px">Turno</label>
+        <select id="rapTurno" onchange="ponerTurnoRapido()">
+          <option value="">— Elegir —</option>
+          ${Object.entries(TURNOS_RAPIDOS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select>
+        <div class="fila" style="margin-top:8px">
+          <div><label for="rapDesde">Desde</label><input id="rapDesde" type="time" value="08:00" onchange="ajustarHastaRapido(); horarioRapido()"></div>
+          <div><label for="rapHasta">Hasta</label><input id="rapHasta" type="time" value="13:00" onchange="horarioRapido()"></div>
+        </div>
+      </div>
+
       <table class="semana">
         <tr><th>Día</th><th>Atiendo</th><th>Horas en que sí puedo</th></tr>
         ${DIAS.map(d=>{ const x = h[d] || {}; const on = !!x.asiste; return `
@@ -261,6 +278,51 @@ function otroTurno(d){
   const t = TURNOS[d], fin = t[t.length - 1].hasta || '13:00';
   t.push({desde: masHoras(fin, 2), hasta: masHoras(fin, 5)}); pintarTurnos(d);
 }
+/* Horario rápido (pedido de Luis, 29/12/2026): elegir días y turno llena
+   el cuadro solo, sin botón. Las horas quedan editables por si hace falta. */
+const DIAS_RAPIDOS = {
+  semana:  {label: 'Toda la semana (lunes a domingo)', dias: ['Lunes','Martes','Miercoles','Jueves','Viernes','Sabado','Domingo']},
+  lunSab:  {label: 'Lunes a sábado', dias: ['Lunes','Martes','Miercoles','Jueves','Viernes','Sabado']},
+  lunVie:  {label: 'Lunes a viernes', dias: ['Lunes','Martes','Miercoles','Jueves','Viernes']},
+  impares: {label: 'Interdiario impares (lunes, miércoles, viernes y domingo)', dias: ['Lunes','Miercoles','Viernes','Domingo']},
+  pares:   {label: 'Interdiario pares (martes, jueves y sábado)', dias: ['Martes','Jueves','Sabado']},
+};
+const TURNOS_RAPIDOS = {
+  manana: {label: 'Mañana (08:00 a 13:00)', desde: '08:00', hasta: '13:00'},
+  tarde:  {label: 'Tarde (14:00 a 19:00)', desde: '14:00', hasta: '19:00'},
+  noche:  {label: 'Noche (19:00 a 23:00)', desde: '19:00', hasta: '23:00'},
+  h24:    {label: '24 horas', desde: '00:00', hasta: '23:59'},
+  h12:    {label: '12 horas', horas: 12},
+  h8:     {label: '8 horas', horas: 8},
+  h6:     {label: '6 horas', horas: 6},
+};
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+function ajustarHastaRapido(){
+  const t = TURNOS_RAPIDOS[$('rapTurno').value];
+  if(t && t.horas) $('rapHasta').value = hhmm(Math.min(23 * 60 + 59, aMin($('rapDesde').value || '08:00') + t.horas * 60));
+}
+function ponerTurnoRapido(){
+  const t = TURNOS_RAPIDOS[$('rapTurno').value];
+  if(!t) return;
+  if(t.desde){ $('rapDesde').value = t.desde; $('rapHasta').value = t.hasta; }
+  else ajustarHastaRapido();
+  // 24 horas sin días elegidos: se entiende toda la semana.
+  if($('rapTurno').value === 'h24' && !$('rapDias').value) $('rapDias').value = 'semana';
+  horarioRapido();
+}
+function horarioRapido(){
+  const g = DIAS_RAPIDOS[$('rapDias').value];
+  const desde = $('rapDesde').value, hasta = $('rapHasta').value;
+  if(!g || !desde || !hasta) return;          // falta elegir algo: no se toca el cuadro
+  if(hasta <= desde) return falla('En el horario rápido, «Hasta» tiene que ser después de «Desde».');
+  DIAS.forEach(d => {
+    const on = g.dias.includes(d);
+    $('ck_' + d).checked = on;
+    if(on) TURNOS[d] = [{desde, hasta}];
+    marcarDia(d);
+  });
+}
+
 function copiarPrimerDia(){
   const marcados = DIAS.filter(d => $('ck_' + d).checked);
   if(marcados.length < 2) return falla('Marca primero los días en que atiendes.');
