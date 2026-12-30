@@ -9512,7 +9512,8 @@ function viewInicioProfesional(){
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <h3 style="margin:0">Mis atenciones de hoy</h3>
-          <button class="btn small secondary" onclick="currentTab='citas'; renderTabs(); renderPanel();">Ver agenda</button>
+          <span><button class="btn small secondary" onclick="abrirHorariosLibres()" title="Armar un mensaje con tus horarios libres">📲 Mis horarios libres</button>
+          <button class="btn small secondary" onclick="currentTab='citas'; renderTabs(); renderPanel();">Ver agenda</button></span>
         </div>
         ${filasHoy ? `<ul style="list-style:none;margin:6px 0 0;padding:0">${filasHoy}</ul>`
                    : '<div class="empty" style="margin-top:10px">No hay atenciones para hoy.</div>'}
@@ -22585,6 +22586,153 @@ function itemsDeAgenda(iso, profId){
   });
   return items.sort((a, b) => String(a.ini).localeCompare(String(b.ini)));
 }
+/* ---- Mensaje con los horarios libres ----------------------------
+
+   «¿Qué días tienes para la próxima?» se contesta por WhatsApp, y
+   armar la lista a mano —mirando la agenda y restando de cabeza— es
+   donde se cuela la hora que ya estaba tomada. Esto la arma con la
+   misma cuenta de las horas libres (horario de la ficha menos citas,
+   otro consultorio y la sala) y junta las horas seguidas en rangos:
+   con un horario de 24 horas, una hora por línea serían veinte.
+
+   El texto queda editable antes de mandarlo, y se puede copiar para
+   enviarlo por cualquier medio. */
+const FRANJAS_DE_HORARIO = {
+  todo:   {t: 'Todo el día',          ini: 0,  fin: 24},
+  manana: {t: 'Mañana (6 a 12)',      ini: 6,  fin: 12},
+  tarde:  {t: 'Tarde (12 a 19)',      ini: 12, fin: 19},
+  noche:  {t: 'Noche (19 a 24)',      ini: 19, fin: 24},
+  madrugada: {t: 'Madrugada (0 a 6)', ini: 0,  fin: 6}
+};
+let horariosLibresProf = '';
+
+function rangosDeHorasLibres(libres, dur){
+  const r = [];
+  for(const h of libres){
+    const m = minutosDeHora(h), ult = r[r.length - 1];
+    if(ult && ult.fin === m) ult.fin = m + dur;
+    else r.push({ini: m, fin: m + dur});
+  }
+  return r;
+}
+function horaParaMensaje(min){
+  if(min >= 24 * 60) return '12:00 am';
+  return horaSillas(horaDeMinutos(min));
+}
+function horariosLibresParaMensaje(profId, dias, franja){
+  const f = FRANJAS_DE_HORARIO[franja] || FRANJAS_DE_HORARIO.todo;
+  const dur = duracionSesionMin(), hoy = todayISO();
+  const ahora = new Date(), minAhora = ahora.getHours() * 60 + ahora.getMinutes();
+  const t = trozosDeFecha(hoy), filas = [];
+  let sinHorario = false;
+  for(let i = 0; i < dias; i++){
+    const iso = fechaLocalISO(new Date(t.a, t.m - 1, t.d + i));
+    const r = horasLibresDe(profId, iso, '');
+    if(r.error){ if(/horario semanal/.test(r.error)) sinHorario = true; continue; }
+    const libres = (r.libres || []).filter(h => {
+      const m = minutosDeHora(h);
+      if(iso === hoy && m <= minAhora + 30) return false;   // lo que ya pasó o está por empezar
+      return m >= f.ini * 60 && m + dur <= f.fin * 60;
+    });
+    if(!libres.length) continue;
+    filas.push({fecha: iso, rangos: rangosDeHorasLibres(libres, dur), fer: feriadoDe(iso)});
+  }
+  return {filas, sinHorario};
+}
+function textoDeHorariosLibres(){
+  const v = id => (document.getElementById(id) || {}).value || '';
+  const profId = v('hl_prof') || horariosLibresProf;
+  const pr = (DB.professionals || []).find(p => p.id === profId);
+  const caja = document.getElementById('hl_texto'); if(!caja) return;
+  if(!pr){ caja.value = ''; return; }
+  const dias = Number(v('hl_dias') || 7), para = v('hl_para'), mod = v('hl_mod');
+  const {filas, sinHorario} = horariosLibresParaMensaje(profId, dias, v('hl_franja'));
+  const aviso = document.getElementById('hl_aviso');
+  if(aviso) aviso.innerHTML = sinHorario && !filas.length
+    ? '⚠ No tiene horario semanal cargado: complétalo en la ficha (o en «Mi ficha») para que el sistema sepa cuándo atiende.'
+    : !filas.length ? '⚠ No hay horas libres en esos días con esa franja. Prueba con más días u otra franja.' : '';
+  const pac = (DB.patients || []).find(p => p.id === v('hl_pac'));
+  const yo = (miFichaDeProfesional() || {}).id === profId;
+  const quien = professionalDisplayName(pr), centro = centroParaMensaje();
+  const dur = duracionSesionMin();
+  let saludo, intro, cierre;
+  if(para === 'admin'){
+    saludo = `${saludoDelDia()} 👋`;
+    intro = yo ? `Les comparto mis horarios libres para agendar las próximas atenciones (sesiones de ${dur} min):`
+               : `Horarios libres de ${quien} para agendar las próximas atenciones (sesiones de ${dur} min):`;
+    cierre = 'Cualquier cambio se los aviso. ¡Gracias!';
+  } else {
+    const g = greetingFor(pac);
+    const nom = nombreDePila(g.greetName || '');
+    saludo = `${saludoDelDia()}${nom ? ', ' + nom : ''} 😊`;
+    const de = g.mentionName ? ` de ${nombreDePila(g.mentionName)}` : '';
+    intro = yo ? `Le escribe ${quien}, de ${centro}. Para agendar la próxima sesión${de}, estos son mis horarios disponibles:`
+               : `Le saludamos desde ${centro}. Para agendar la próxima sesión${de} con ${quien}, estos son los horarios disponibles:`;
+    cierre = 'Indíqueme qué día y hora le acomoda y lo dejo separado. ¡Quedo atenta! 🌱';
+  }
+  const lineas = filas.map(x => {
+    const d = fechaDeIso(x.fecha).toLocaleDateString('es-PE', {weekday: 'long', day: 'numeric', month: 'long'});
+    const r = x.rangos.map(g => `${horaParaMensaje(g.ini)} a ${horaParaMensaje(g.fin)}`).join(', ');
+    return `📅 ${d.charAt(0).toUpperCase() + d.slice(1)}: ${r}${x.fer ? ` (feriado: ${x.fer})` : ''}`;
+  });
+  const modTxt = mod === 'Virtual' ? '\n💻 Atención virtual.' : mod === 'Presencial' ? '\n🏠 Atención presencial.' : mod === 'Ambas' ? '\n🏠💻 Puede ser presencial o virtual.' : '';
+  caja.value = `${saludo}\n\n${intro}\n\n${lineas.join('\n') || '(sin horarios libres en esos días)'}${modTxt}\n\n${cierre}`;
+  // El celular sale del paciente elegido; si es menor, del apoderado.
+  const tel = document.getElementById('hl_tel');
+  if(tel && para !== 'admin' && pac && !tel.dataset.tocado) tel.value = (pac.isMinor ? pac.guardianPhone : pac.phone) || pac.phone || '';
+  if(tel && para === 'admin' && !tel.dataset.tocado) tel.value = (DB.centerInfo || {}).phone || '';
+}
+function abrirHorariosLibres(profId){
+  const mia = miFichaDeProfesional();
+  const profs = (DB.professionals || []).filter(p => p.active !== false);
+  horariosLibresProf = profId || (mia && mia.id) || (typeof agendaProf === 'string' && agendaProf) || (profs[0] || {}).id || '';
+  const pacs = (DB.patients || []).filter(p => p.active !== false && !p.ajena)
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  let m = document.getElementById('horariosLibresModal');
+  if(!m){ m = document.createElement('div'); m.id = 'horariosLibresModal'; document.body.appendChild(m); }
+  m.className = 'modalOverlay open';
+  const opt = (arr) => arr.map(([v, t, sel]) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  m.innerHTML = `<div class="receiptCard" style="max-width:620px"><div style="padding:22px 24px">
+    <h2 style="margin-top:0">📲 Enviar horarios libres</h2>
+    <p class="hint">Sale de tu horario de la ficha, descontando las citas que ya tienes, lo de otro consultorio y lo que ya pasó hoy. Revisa el texto y cámbialo si quieres antes de enviarlo.</p>
+    <div class="formgrid">
+      ${puedo('ver.todo') && profs.length > 1 ? `<div class="field"><label>Profesional</label>
+        <select id="hl_prof" onchange="textoDeHorariosLibres()">${opt(profs.map(p => [p.id, p.name, p.id === horariosLibresProf]))}</select></div>` : ''}
+      <div class="field"><label>¿Para quién?</label>
+        <select id="hl_para" onchange="document.getElementById('hl_pacWrap').style.display=this.value==='admin'?'none':''; const t=document.getElementById('hl_tel'); delete t.dataset.tocado; t.value=''; textoDeHorariosLibres()">
+          <option value="pac">Un paciente</option><option value="admin">Administración</option></select></div>
+      <div class="field" id="hl_pacWrap"><label>Paciente</label>
+        <select id="hl_pac" onchange="const t=document.getElementById('hl_tel'); delete t.dataset.tocado; textoDeHorariosLibres()">
+          <option value="">— Sin elegir (mensaje general) —</option>${opt(pacs.map(p => [p.id, p.name]))}</select></div>
+      <div class="field"><label>Próximos</label>
+        <select id="hl_dias" onchange="textoDeHorariosLibres()">${opt([[3, '3 días'], [7, '7 días', 1], [14, '14 días'], [21, '21 días']])}</select></div>
+      <div class="field"><label>Franja</label>
+        <select id="hl_franja" onchange="textoDeHorariosLibres()">${opt(Object.entries(FRANJAS_DE_HORARIO).map(([k, f]) => [k, f.t]))}</select></div>
+      <div class="field"><label>Modalidad</label>
+        <select id="hl_mod" onchange="textoDeHorariosLibres()">${opt([['', 'No decir'], ['Presencial', 'Presencial'], ['Virtual', 'Virtual'], ['Ambas', 'Presencial o virtual']])}</select></div>
+    </div>
+    <div id="hl_aviso" class="hint" style="color:var(--alert);margin:6px 0"></div>
+    <textarea id="hl_texto" rows="12" style="width:100%;font-family:inherit;font-size:14px"></textarea>
+    <div class="formgrid" style="margin-top:8px">
+      <div class="field"><label>Celular para WhatsApp</label>
+        <input id="hl_tel" inputmode="tel" placeholder="9 dígitos" oninput="this.dataset.tocado='1'"></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" onclick="enviarHorariosLibres()">💬 Abrir WhatsApp</button>
+      <button class="btn secondary" onclick="copyToClipboard(document.getElementById('hl_texto').value, this)">📋 Copiar mensaje</button>
+      <button class="btn secondary" onclick="document.getElementById('horariosLibresModal').classList.remove('open')">Cerrar</button>
+    </div>
+    <p class="hint" style="margin-top:8px">Sin celular, «Abrir WhatsApp» te deja elegir a quién mandarlo. «Copiar» sirve para cualquier otro medio (SMS, Telegram, correo).</p>
+  </div></div>`;
+  textoDeHorariosLibres();
+}
+function enviarHorariosLibres(){
+  const texto = (document.getElementById('hl_texto') || {}).value || '';
+  if(!texto.trim()) return;
+  const tel = (document.getElementById('hl_tel') || {}).value || '';
+  const url = waLink(tel, texto) || `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
+  window.open(url, '_blank');
+}
 function viewAgenda(){
   if(!agendaFecha) agendaFecha = todayISO();
   const mia = miFichaDeProfesional();
@@ -22623,6 +22771,7 @@ function viewAgenda(){
         ${profs.map(p => `<option value="${p.id}"${agendaProf === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
       </select>` : ''}
       <div class="calVistas">${vistas.map(([v, t]) => `<button class="${agendaVista === v ? 'on' : ''}" onclick="agendaVista='${v}'; renderPanel();">${t}</button>`).join('')}</div>
+      <button class="btn small secondary" onclick="abrirHorariosLibres(agendaProf)" title="Armar un mensaje con tus horarios libres">📲 Enviar horarios libres</button>
       <button class="btn small" onclick="nuevaActividad('${agendaVista === 'dia' ? agendaFecha : (dias.includes(hoy) ? hoy : dias[0])}')">+ Anotar actividad</button>
       <span class="calExportar">${botonesDeExportar('agendaExport', 'Agenda ' + titulo)}</span>
     </div>
@@ -36002,7 +36151,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-29d · calendario 24 h con colores y feriados, Mi agenda y exportar';
+const PANEL_VERSION = 'v2026-12-29e · mensaje con horarios libres';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'
