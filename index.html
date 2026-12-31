@@ -2955,6 +2955,7 @@ async function loadAll(){
     'cie10','pruebas','pruebaAplicaciones','materiales','materialEntregas','practicanteInvitaciones',
     ...(puedo('citas.ver') ? ['atencionesExternas', 'miAgenda'] : []),
     ...(puedo('pagos.ver') ? ['alquilerSillas'] : []),
+    ...(puedo('informes.editar') ? ['evaluacionesLaborales'] : []),
     'usuarios','authConfig']);
   DB.patients = await getColl('patients', []);
   // Migración: acompañantes que antes eran texto libre ("Nombre - DNI" por línea) se convierten
@@ -3036,6 +3037,8 @@ async function loadAll(){
   DB.miAgenda = puedo('citas.ver') ? await getColl('miAgenda', []) : [];
   // El alquiler de sillas (db/49): es plata del centro, lo ve quien ve los pagos.
   DB.alquilerSillas = (puedo('pagos.ver') && !SOLO_PERSONAL) ? await getColl('alquilerSillas', {stock:70, precioSugerido:null, pedidos:[]}) : {stock:70, precioSugerido:null, pedidos:[]};
+  // Evaluaciones laborales que encarga una empresa: {empresas, evaluados, cobros}.
+  DB.evaluacionesLaborales = (puedo('informes.editar') && !SOLO_PERSONAL) ? await getColl('evaluacionesLaborales', {}) : {};
   // Los planes que sugirieron las profesionales y esperan activación (db/46).
   await cargarPlanes();
   await cargarPedidosDeClave();
@@ -3277,6 +3280,7 @@ const ICONS = {
   mensajes:'<path d="M4 5.5h16v10H9l-5 4z"/><path d="M8.5 10.5h7"/>',
   miFicha:'<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
   otroConsultorio:'<path d="M4 20.5V8.2L12 4l8 4.2v12.3"/><path d="M9.5 20.5v-5h5v5M3 20.5h18M12 8.3v3.4M10.3 10h3.4"/>',
+  laborales:'<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M3.5 12.5h17M11 12.5v1.5h2v-1.5"/>',
   planes:'<rect x="5" y="4.5" width="14" height="16" rx="2"/><path d="M9 3.5h6v3H9zM8.8 13l2.2 2.2 4.2-4.2"/>',
   pacientes:'<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6"/>',
   citas:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.2v3.6M16 3.2v3.6M3.5 10h17M9.2 14.8l2.2 2.2 3.9-3.9"/>',
@@ -3392,6 +3396,7 @@ const PERMISO_DE_PESTANA = {
   materiales:    'historia.ver',
   informes:      'informes.editar',
   talleres:      'talleres.editar',
+  laborales:     'informes.editar',     // informes psicolaborales que encarga una empresa
   profesionales: 'profesionales.editar',
   practicantes:  'practicantes.editar',
   asistencia:    'asistencia.registrar',
@@ -4543,6 +4548,7 @@ const TABS = [
   {id:'materiales', label:'Materiales', group:'Atención'},
   {id:'informes', label:'Informes', group:'Atención'},
   {id:'talleres', label:'Talleres y charlas', group:'Atención'},
+  {id:'laborales', label:'Evaluaciones laborales', group:'Atención'},
   {id:'profesionales', label:'Profesionales', group:'Equipo'},
   {id:'practicantes', label:'Practicantes', group:'Equipo'},
   {id:'asistencia', label:'Asistencia', group:'Equipo'},
@@ -4590,7 +4596,9 @@ function pendingAlertCount(){
     // Sillas que hay que llevar o recoger, y si faltan para algún día.
     const sillas = typeof sillasParaAlertas==='function' ? sillasParaAlertas() : 0;
     const claves = (typeof pedidosDeClave!=='undefined') ? pedidosDeClave.length : 0;
-    return citas + pagos + informes + pruebas + material + afuera + planes + sillas + claves;
+    // Informes laborales que vencen y reuniones con la empresa.
+    const laborales = typeof laboralesParaAlertas==='function' ? laboralesParaAlertas().length : 0;
+    return citas + pagos + informes + pruebas + material + afuera + planes + sillas + claves + laborales;
   }catch(e){ return 0; }
 }
 
@@ -4748,6 +4756,7 @@ function renderPanel(){
     case 'graficos': p.innerHTML = viewGraficos(); break;
     case 'calendario': p.innerHTML = viewCalendario(); ubicarCalendario(); break;
     case 'agenda': p.innerHTML = viewAgenda(); break;
+    case 'laborales': p.innerHTML = viewEvaluaciones(); break;
     case 'ideas': p.innerHTML = viewIdeas(); break;
     case 'historia': p.innerHTML = viewHistoria(); break;
     case 'miFicha': p.innerHTML = viewMiFicha(); break;
@@ -9247,7 +9256,8 @@ function otrosIngresosDelMes(mes){
    centro aunque no pase por la pestaña Pagos. */
 function totalOtrosIngresos(mes){
   return redondear(otrosIngresosDelMes(mes).reduce((s,pm)=>s+Number(pm.amount||0), 0)
-    + (typeof cobradoSillasDelMes==='function' ? cobradoSillasDelMes(mes) : 0));
+    + (typeof cobradoSillasDelMes==='function' ? cobradoSillasDelMes(mes) : 0)
+    + (typeof cobradoEvaluacionesDelMes==='function' ? cobradoEvaluacionesDelMes(mes) : 0));
 }
 
 function centerIncomeByProfessional(fromDate, toDate){
@@ -22733,6 +22743,1224 @@ function enviarHorariosLibres(){
   const url = waLink(tel, texto) || `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
   window.open(url, '_blank');
 }
+/* ==================== EVALUACIONES LABORALES ====================
+
+   Una empresa (Saircom fue la primera) pide informes psicolaborales de
+   uno o de varios trabajadores o postulantes, a un precio por persona.
+   No son pacientes: no tienen historia clínica, paquete ni deuda, y por
+   eso viven aparte, en un documento propio (`evaluacionesLaborales`):
+   {empresas, evaluados, cobros}.
+
+   El camino de cada evaluado: la consulta en su fecha → las pruebas
+   (por enlace) → el informe → la entrega a la empresa, por correo y
+   WhatsApp de la empresa o en una reunión para leer los resultados.
+
+   Lo que responde el evaluado NO vive en este documento sino en
+   `laboral_enlaces` (db/56): el panel guarda el documento entero y una
+   pantalla abierta desde antes pisaría lo recién enviado. */
+const GRADOS_INSTRUCCION = ['Sin instrucción','Primaria incompleta','Primaria completa','Secundaria incompleta',
+  'Secundaria completa','Técnica incompleta','Técnica completa','Universitaria incompleta','Universitaria completa',
+  'Bachiller','Titulado','Maestría','Doctorado'];
+const GRADO_POR_DEFECTO = 'Secundaria completa';
+const PRUEBAS_LABORALES = ['Wartegg (dibujo)', 'Raven (matrices progresivas)', 'Zavic (valores e intereses)', 'DISC (estilo de comportamiento)'];
+const ESTADOS_PRUEBA_LABORAL = ['Pendiente', 'Enviada', 'Respondida'];
+const PRECIO_EVALUACION_LABORAL = 80;
+const DIAS_PARA_ENTREGAR_INFORME = 3;
+const FORMAS_DE_ENTREGA = ['Correo y WhatsApp de la empresa', 'Reunión con la empresa'];
+let evlEmpresa = '', evlEditando = '', evlPruebasForm = [], evlBusqueda = '';
+let evlEnlaces = null, evlEnlacesEn = 0;
+
+function evlData(){
+  const d = DB.evaluacionesLaborales;
+  const base = (d && !Array.isArray(d) && typeof d === 'object') ? d : {};
+  if(!Array.isArray(base.empresas)) base.empresas = [];
+  if(!Array.isArray(base.evaluados)) base.evaluados = [];
+  if(!Array.isArray(base.cobros)) base.cobros = [];
+  // La primera empresa que lo pidió nace ya cargada, con su precio.
+  if(!base.empresas.length) base.empresas.push({id: 'emp_saircom', nombre: 'Saircom', ruc: '', contacto: '', telefono: '', precio: PRECIO_EVALUACION_LABORAL});
+  DB.evaluacionesLaborales = base;
+  return base;
+}
+function evlEmpresaDe(id){ return evlData().empresas.find(e => e.id === id) || {nombre: '(sin empresa)', precio: PRECIO_EVALUACION_LABORAL}; }
+async function evlGuardar(){
+  const ok = await setColl('evaluacionesLaborales', evlData());
+  if(ok === false){ alert('No se pudo guardar. Revisa la conexión y vuelve a intentarlo.'); return false; }
+  return true;
+}
+function evlEdad(iso){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')); if(!m) return '';
+  const hoy = new Date(); let e = hoy.getFullYear() - Number(m[1]);
+  if(hoy.getMonth() + 1 < Number(m[2]) || (hoy.getMonth() + 1 === Number(m[2]) && hoy.getDate() < Number(m[3]))) e--;
+  return e >= 0 && e < 120 ? e : '';
+}
+function evlSumarDias(iso, n){ const t = trozosDeFecha(iso || todayISO()); return t ? fechaLocalISO(new Date(t.a, t.m - 1, t.d + n)) : ''; }
+/* Las pruebas que el sistema aplica con su propio enlace (laborales/responder.html). */
+function evlTipo(nombre){ const s = String(nombre || ''); return /wartegg/i.test(s) ? 'wartegg' : /\b(disc|dics)\b/i.test(s) ? 'disc' : /zavic/i.test(s) ? 'zavic' : ''; }
+function evlEnlaceDe(ev, nombre){ return (evlEnlaces || []).filter(x => x.evaluado_uid === ev.id && x.prueba === nombre).pop() || null; }
+/* El enlace del sistema que ya tiene sirve si sigue vivo: sin responder y sin vencer. */
+function evlEnlaceVigente(ev, p){
+  const x = evlEnlaceDe(ev, p.nombre);
+  return !!(p.enlace && /laborales\/responder\.html/.test(p.enlace) && x && !x.enviado_en && new Date(String(x.vence_en).replace(' ', 'T')) > new Date());
+}
+function evlTieneRespuestas(ev){
+  return (evlEnlaces || []).some(x => x.evaluado_uid === ev.id && x.enviado_en)
+      || (ev.pruebas || []).some(p => evlTipo(p.nombre) && p.estado === 'Respondida');
+}
+/* El estado se deduce de lo que pasó, no se marca a mano: así no hay
+   una casilla que alguien olvide cambiar. */
+function evlEstado(ev){
+  if(ev.entregado) return {t: 'Entregado', c: 'var(--ok)'};
+  if(ev.informeListo) return {t: 'Informe listo', c: '#24546C'};
+  const p = ev.pruebas || [];
+  if(p.length && p.every(x => x.estado === 'Respondida')) return {t: 'Por informar', c: '#C078A8'};
+  if(p.some(x => x.estado === 'Enviada' || x.estado === 'Respondida')) return {t: 'Pruebas enviadas', c: '#D8A854'};
+  return {t: 'Registrado', c: 'var(--muted)'};
+}
+function evlCuentaDeEmpresa(empId){
+  const d = evlData();
+  const evs = d.evaluados.filter(e => !empId || e.empresaId === empId);
+  const total = evs.reduce((s, e) => s + Number(e.precio || 0), 0);
+  const cobrado = d.cobros.filter(c => !empId || c.empresaId === empId).reduce((s, c) => s + Number(c.monto || 0), 0);
+  return {n: evs.length, total, cobrado, saldo: Math.max(0, total - cobrado)};
+}
+function cobradoEvaluacionesDelMes(mes){
+  if(!puedo('pagos.ver') || !DB.evaluacionesLaborales) return 0;
+  return evlData().cobros.filter(c => String(c.fecha || '').slice(0, 7) === mes).reduce((s, c) => s + Number(c.monto || 0), 0);
+}
+
+/* Lo que hay que mirar: entregas que vencen (hoy, mañana o ya pasaron) y
+   reuniones con la empresa de hoy a dos días. Lo usan Alertas y su número. */
+function laboralesParaAlertas(){
+  if(!puedo('informes.editar') || !DB.evaluacionesLaborales) return [];
+  const hoy = todayISO(), manana = evlSumarDias(hoy, 1), pasado = evlSumarDias(hoy, 2), out = [];
+  for(const ev of evlData().evaluados){
+    if(ev.entregado) continue;
+    if(ev.fechaEntrega && ev.fechaEntrega <= manana) out.push({ev, tipo: 'entrega', fecha: ev.fechaEntrega, atrasado: ev.fechaEntrega < hoy});
+    if(ev.entregaPor === FORMAS_DE_ENTREGA[1] && ev.reunionFecha && ev.reunionFecha >= hoy && ev.reunionFecha <= pasado)
+      out.push({ev, tipo: 'reunion', fecha: ev.reunionFecha, hora: ev.reunionHora});
+  }
+  return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+function bloqueDeLaborales(){
+  const l = laboralesParaAlertas(); if(!l.length) return '';
+  const hoy = todayISO();
+  const filas = l.map(x => `<tr>
+      <td style="white-space:nowrap">${x.atrasado ? `<b style="color:var(--alert)">${esc(fmtFechaCorta(x.fecha))} · venció</b>` : x.fecha === hoy ? '<b>Hoy</b>' : esc(diaCortoLegible(x.fecha))}${x.hora ? '<br><span class="sub">' + esc(horaSillas(x.hora)) + '</span>' : ''}</td>
+      <td>${x.tipo === 'entrega' ? 'Entregar el informe de' : 'Reunión con la empresa por'} <b>${esc(x.ev.nombre)}</b> · ${esc(evlEmpresaDe(x.ev.empresaId).nombre)}</td>
+      <td><button class="btn small secondary" onclick="currentTab='laborales'; evlEmpresa='${x.ev.empresaId}'; renderTabs(); renderPanel();">Ver</button></td></tr>`).join('');
+  return `<div class="card"><h3 style="margin-top:0">💼 Evaluaciones laborales</h3>
+    <div class="tableWrap"><table><tbody>${filas}</tbody></table></div></div>`;
+}
+
+/* Lo respondido lo sabe el servidor: se trae al abrir la pestaña y se
+   pasa a «Respondida» lo que ya llegó. */
+async function evlTraerEstado(forzar){
+  if(STORAGE_MODE !== 'api' || (!forzar && Date.now() - evlEnlacesEn < 60000)) return;
+  evlEnlacesEn = Date.now();
+  try{
+    const r = await fetch('api/index.php?accion=laboral_estado', {credentials: 'same-origin'});
+    const j = await r.json(); if(!r.ok || !j.ok) return;
+    const primera = evlEnlaces === null; evlEnlaces = j.enlaces || [];
+    const d = evlData(); let cambio = false;
+    for(const x of evlEnlaces){
+      const ev = d.evaluados.find(e => e.id === x.evaluado_uid); if(!ev) continue;
+      const p = (ev.pruebas || []).find(q => q.nombre === x.prueba); if(!p) continue;
+      if(x.enviado_en && p.estado !== 'Respondida'){ p.estado = 'Respondida'; cambio = true; }
+      else if(!x.enviado_en && x.abierto_en && p.estado === 'Pendiente'){ p.estado = 'Enviada'; cambio = true; }
+    }
+    if(cambio) await evlGuardar();
+    const formAbierto = ((document.getElementById('evlForm') || {}).innerHTML || '').trim();
+    if((cambio || primera) && currentTab === 'laborales' && !formAbierto) renderPanel();
+  }catch(e){}
+}
+async function evlPedirEnlace(uid, prueba){
+  const r = await fetch('api/index.php?accion=laboral_enlace', {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({uid, prueba})});
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok || !j.ok) throw new Error(j.error || 'No se pudo crear el enlace. Si es la primera vez, falta cargar la actualización de la base.');
+  evlEnlacesEn = 0;
+  return `${baseDelSistema()}/laborales/responder.html?t=${j.token}`;
+}
+
+function viewEvaluaciones(){
+  setTimeout(() => evlTraerEstado(false), 0);
+  const d = evlData(), dinero = puedo('pagos.ver'), hoy = todayISO();
+  const q = evlBusqueda.trim().toLowerCase();
+  const deEmpresa = d.evaluados.filter(e => !evlEmpresa || e.empresaId === evlEmpresa);
+  const evs = deEmpresa.filter(e => !q || [e.nombre, e.dni, e.postula, e.puesto].some(x => String(x || '').toLowerCase().includes(q)))
+    .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')) || String(a.nombre).localeCompare(String(b.nombre)));
+  const porInformar = deEmpresa.filter(e => evlEstado(e).t === 'Por informar').length;
+  const enviadas = deEmpresa.filter(e => evlEstado(e).t === 'Pruebas enviadas').length;
+  const porEntregar = deEmpresa.filter(e => e.informeListo && !e.entregado);
+  const vencidas = deEmpresa.filter(e => !e.entregado && e.fechaEntrega && e.fechaEntrega < hoy).length;
+  const cta = evlCuentaDeEmpresa(evlEmpresa);
+  const chips = [['', 'Todas']].concat(d.empresas.map(e => [e.id, e.nombre]))
+    .map(([id, t]) => `<button class="${evlEmpresa === id ? 'on' : ''}" onclick="evlEmpresa='${id}'; renderPanel();">${esc(t)}</button>`).join('');
+  const filas = evs.map(e => {
+    const st = evlEstado(e), emp = evlEmpresaDe(e.empresaId);
+    const pr = (e.pruebas || []).map(p => {
+      const x = evlEnlaceDe(e, p.nombre);
+      const nota = x ? (x.enviado_en ? `Respondida el ${fmtFechaCorta(String(x.enviado_en).slice(0, 10))}` : x.abierto_en ? `Abrió el enlace ${x.aperturas} ${Number(x.aperturas) === 1 ? 'vez' : 'veces'}, aún no envía` : 'Enlace enviado, aún no lo abre') : p.estado;
+      return `<span class="tag" style="margin:1px;background:${p.estado === 'Respondida' ? '#e3f1ea' : p.estado === 'Enviada' ? '#fbf0d9' : 'var(--paper)'}" title="${esc(nota)}">${p.estado === 'Respondida' ? '✓' : p.estado === 'Enviada' ? '📨' : '○'} ${esc(String(p.nombre).replace(/\s*\(.*\)$/, ''))}</span>`;
+    }).join(' ');
+    const vence = !e.entregado && e.fechaEntrega
+      ? `<br><span class="hint" style="${e.fechaEntrega < hoy ? 'color:var(--alert);font-weight:700' : e.fechaEntrega <= evlSumarDias(hoy, 1) ? 'color:#b7791f;font-weight:700' : ''}">Entrega ${e.fechaEntrega < hoy ? 'venció el ' : 'hasta el '}${esc(fmtFechaCorta(e.fechaEntrega))}</span>` : '';
+    const reunion = e.entregaPor === FORMAS_DE_ENTREGA[1] && e.reunionFecha ? `<br><span class="hint">🤝 Reunión ${esc(fmtFechaCorta(e.reunionFecha))}${e.reunionHora ? ' ' + esc(horaSillas(e.reunionHora)) : ''}</span>` : '';
+    return `<tr>
+      <td>${e.fecha ? esc(fmtFechaCorta(e.fecha)) : '—'}${e.hora ? '<br><span class="hint">' + esc(horaSillas(e.hora)) + '</span>' : ''}</td>
+      <td><b>${esc(e.nombre || '(sin nombre)')}</b><br><span class="hint">DNI ${esc(e.dni || '—')}${evlEdad(e.nacimiento) !== '' ? ' · ' + evlEdad(e.nacimiento) + ' años' : ''}</span></td>
+      <td>${esc(emp.nombre)}<br><span class="hint">${esc(e.postula || e.puesto || '')}</span></td>
+      <td>${esc(e.modalidad || '')}</td>
+      <td>${pr || '<span class="hint">Sin pruebas</span>'}</td>
+      <td><span style="color:${st.c};font-weight:700">${st.t}</span>${vence}${reunion}${e.entregado ? `<br><span class="hint">el ${esc(fmtFechaCorta(e.entregado))}</span>` : ''}</td>
+      ${dinero ? `<td>${fmtMoney(Number(e.precio || 0))}<br>${evlEstaPagado(e) ? '<span style="color:var(--ok);font-weight:700;font-size:12px">✓ Pagado</span>' : '<span style="color:var(--alert);font-weight:700;font-size:12px">Por cobrar</span>'}</td>` : ''}
+      <td style="white-space:nowrap">
+        <button class="btn small secondary" onclick="evlEditar('${e.id}')" title="Editar" aria-label="Editar">✏</button>
+        <button class="btn small secondary" onclick="evlEnviarPruebas('${e.id}')" title="Enviar las pruebas por WhatsApp" aria-label="Enviar pruebas">📲</button>
+        ${evlTieneRespuestas(e) ? `<button class="btn small secondary" onclick="evlVerRespuestas('${e.id}')" title="Ver lo que respondió" aria-label="Ver respuestas">👁</button>` : ''}
+        <button class="btn small secondary" onclick="evlInformeCompleto('${e.id}')" title="Hacer el informe psicolaboral" aria-label="Informe">📄</button>
+        ${e.entregado ? '' : `<button class="btn small secondary" onclick="evlMarcarListo('${e.id}')" title="${e.informeListo ? 'Quitar «informe listo»' : 'Marcar el informe como listo'}" aria-label="Informe listo">${e.informeListo ? '↺' : '✅'}</button>`}
+        <button class="btn small secondary" onclick="evlEntregar(['${e.id}'])" title="${e.entregado ? 'Ver la entrega' : 'Entregar el informe a la empresa'}" aria-label="Entregar">📤</button>
+        <button class="btn small danger" onclick="evlBorrar('${e.id}')" title="Eliminar" aria-label="Eliminar">🗑</button>
+      </td></tr>`;
+  }).join('');
+  const cobros = dinero ? d.cobros.filter(c => !evlEmpresa || c.empresaId === evlEmpresa)
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
+    .map(c => `<tr><td>${esc(fmtFechaCorta(c.fecha))}</td><td>${esc(evlEmpresaDe(c.empresaId).nombre)}</td><td>${fmtMoney(Number(c.monto || 0))}</td>
+      <td>${esc(c.medio || '')}${c.operacion ? ' · ' + esc(c.operacion) : ''}</td>
+      <td>${Array.isArray(c.evaluados) ? esc(c.evaluados.map(id => (d.evaluados.find(x => x.id === id) || {}).nombre || '(eliminado)').join(', ')) : '<span class="hint">Pago a cuenta</span>'}${c.nota ? `<br><span class="hint">${esc(c.nota)}</span>` : ''}</td>
+      <td><button class="btn small danger" onclick="evlBorrarCobro('${c.id}')" aria-label="Eliminar cobro" title="Eliminar">🗑</button></td></tr>`).join('') : '';
+  return `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <h2 style="margin:0">Evaluaciones laborales</h2>
+        <span style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn" onclick="evlNuevo()">+ Evaluado</button>
+          <button class="btn secondary" onclick="evlNuevoGrupo()">+ Grupo de personas</button>
+          <button class="btn secondary" onclick="evlEmpresaForm()">🏢 Empresas</button>
+          <button class="btn secondary" onclick="evlClavesForm()" title="La clave con que se corrigen el DISC y el Zavic">🔑 Claves de corrección${evlClaves().discRevisada && evlClaves().zavicRevisada ? '' : ' ⚠'}</button>
+          ${dinero ? `<button class="btn secondary" onclick="evlCobroForm()">💰 Registrar cobro</button>` : ''}
+        </span>
+      </div>
+      <p class="hint">Informes psicolaborales que encarga una empresa, de una persona o de un grupo: consulta → pruebas → informe → entrega a la empresa. No son pacientes del centro.</p>
+      <div class="calVistas" style="margin:8px 0">${chips}</div>
+      <div class="kpi-grid">
+        <div class="kpi"><div class="num">${cta.n}</div><div class="label">Evaluados${evlEmpresa ? '' : ' (todas)'}</div></div>
+        <div class="kpi ${enviadas ? 'warn' : ''}"><div class="num">${enviadas}</div><div class="label">Esperando que respondan</div></div>
+        <div class="kpi ${porInformar ? 'warn' : 'ok'}"><div class="num">${porInformar}</div><div class="label">Por hacer el informe</div></div>
+        <div class="kpi ${vencidas ? 'alert' : porEntregar.length ? 'warn' : 'ok'}"><div class="num">${porEntregar.length}</div><div class="label">Listos por entregar${vencidas ? ` · ${vencidas} vencido${vencidas === 1 ? '' : 's'}` : ''}</div></div>
+        ${dinero ? `<div class="kpi ${cta.saldo ? 'warn' : 'ok'}"><div class="num">${fmtMoney(cta.saldo)}</div><div class="label">Por cobrar (de ${fmtMoney(cta.total)}; cobrado ${fmtMoney(cta.cobrado)})</div></div>` : ''}
+      </div>
+      ${porEntregar.length > 1 ? `<button class="btn secondary" style="margin-top:8px" onclick="evlEntregar(${JSON.stringify(porEntregar.map(e => e.id)).replace(/"/g, "'")})">📤 Entregar los ${porEntregar.length} informes listos${evlEmpresa ? ' a ' + esc(evlEmpresaDe(evlEmpresa).nombre) : ''}</button>` : ''}
+      <div id="evlForm"></div>
+      <input id="evlBuscar" placeholder="Buscar por nombre, DNI o puesto…" value="${esc(evlBusqueda)}" oninput="evlBusqueda=this.value; clearTimeout(window._evlT); window._evlT=setTimeout(()=>{renderPanel(); const i=document.getElementById('evlBuscar'); if(i){i.focus(); i.setSelectionRange(i.value.length,i.value.length);}},350)" style="margin:10px 0">
+      ${filas ? `<div class="tableWrap"><table><thead><tr><th>Consulta</th><th>Evaluado</th><th>Empresa · postula</th><th>Modalidad</th><th>Pruebas</th><th>Estado</th>${dinero ? '<th>Precio</th>' : ''}<th></th></tr></thead>
+        <tbody>${filas}</tbody></table></div>` : '<div class="empty">Todavía no hay evaluados. Usa «+ Evaluado» o «+ Grupo de personas».</div>'}
+    </div>
+    ${dinero ? `<div class="card"><h3 style="margin-top:0">Cobros a las empresas</h3>
+      <p class="hint">Se cobra por cada evaluado. La empresa puede pagar el grupo entero o de uno en uno, a medida que se le entregan los informes.</p>
+      ${evlResumenCobro()}
+      ${cobros ? `<h4>Cobros registrados</h4><div class="tableWrap"><table><thead><tr><th>Fecha</th><th>Empresa</th><th>Monto</th><th>Medio</th><th>Cubre a</th><th></th></tr></thead><tbody>${cobros}</tbody></table></div>`
+               : '<p class="hint">Sin cobros registrados. Lo cobrado entra en Finanzas como otro ingreso del centro, por la fecha del cobro.</p>'}
+    </div>` : ''}`;
+}
+
+/* ---- Formulario de un evaluado ---- */
+function evlOpcionesEmpresa(sel){ return evlData().empresas.map(e => `<option value="${e.id}"${e.id === sel ? ' selected' : ''}>${esc(e.nombre)}</option>`).join(''); }
+function evlNuevo(){
+  evlEditando = ''; evlPruebasForm = [];
+  evlPintarForm({empresaId: evlEmpresa || evlData().empresas[0].id, grado: GRADO_POR_DEFECTO, modalidad: 'Virtual', fecha: todayISO(),
+                 fechaEntrega: evlSumarDias(todayISO(), DIAS_PARA_ENTREGAR_INFORME), entregaPor: FORMAS_DE_ENTREGA[0]});
+}
+function evlEditar(id){
+  const e = evlData().evaluados.find(x => x.id === id); if(!e) return;
+  evlEditando = id; evlPruebasForm = (e.pruebas || []).map(p => ({...p})); evlPintarForm(e);
+}
+/* La entrega: hasta cuándo y cómo. Lo mismo en el formulario individual y en el de grupo. */
+function evlCamposDeEntrega(pre, e){
+  const reunion = e.entregaPor === FORMAS_DE_ENTREGA[1];
+  return `<div class="field"><label>Entregar el informe hasta</label><input type="date" id="${pre}_entrega" value="${esc(e.fechaEntrega || '')}"></div>
+    <div class="field"><label>¿Cómo se entrega?</label><select id="${pre}_por" onchange="document.getElementById('${pre}_reunion').style.display=this.value==='${FORMAS_DE_ENTREGA[1]}'?'contents':'none'">
+      ${FORMAS_DE_ENTREGA.map(f => `<option${f === (e.entregaPor || FORMAS_DE_ENTREGA[0]) ? ' selected' : ''}>${f}</option>`).join('')}</select></div>
+    <div id="${pre}_reunion" style="display:${reunion ? 'contents' : 'none'}">
+      <div class="field"><label>Reunión: fecha</label><input type="date" id="${pre}_rfecha" value="${esc(e.reunionFecha || '')}"></div>
+      <div class="field"><label>Reunión: hora</label><input type="time" id="${pre}_rhora" value="${esc(e.reunionHora || '')}"></div>
+      <div class="field" style="grid-column:span 2"><label>Reunión: lugar o enlace</label><input id="${pre}_rlugar" value="${esc(e.reunionLugar || '')}" placeholder="Oficina de la empresa, Zoom, Meet…"></div>
+    </div>`;
+}
+function evlLeerEntrega(pre){
+  const v = id => ((document.getElementById(id) || {}).value || '').trim();
+  const por = v(pre + '_por') || FORMAS_DE_ENTREGA[0], reunion = por === FORMAS_DE_ENTREGA[1];
+  return {fechaEntrega: v(pre + '_entrega'), entregaPor: por,
+          reunionFecha: reunion ? v(pre + '_rfecha') : '', reunionHora: reunion ? v(pre + '_rhora') : '', reunionLugar: reunion ? v(pre + '_rlugar') : ''};
+}
+function evlPintarForm(e){
+  const caja = document.getElementById('evlForm'); if(!caja) return;
+  const profs = (DB.professionals || []).filter(p => p.active !== false);
+  const mia = (typeof miFichaDeProfesional === 'function' && miFichaDeProfesional()) || {};
+  const precio = e.precio != null ? e.precio : evlEmpresaDe(e.empresaId).precio;
+  caja.innerHTML = `<div class="card" style="background:var(--paper);margin-top:10px">
+    <h3 style="margin-top:0">${evlEditando ? 'Editar evaluado' : 'Nuevo evaluado'}</h3>
+    <div class="formgrid">
+      <div class="field"><label>Empresa</label><select id="evl_empresa" onchange="const p=document.getElementById('evl_precio'); if(p && !p.dataset.tocado) p.value=(evlEmpresaDe(this.value).precio??'')">${evlOpcionesEmpresa(e.empresaId)}</select></div>
+      <div class="field"><label>DNI</label><div style="display:flex;gap:6px">
+        <input id="evl_dni" inputmode="numeric" maxlength="12" value="${esc(e.dni || '')}" onchange="evlBuscarDni(false)">
+        <button class="btn small secondary" type="button" onclick="evlBuscarDni(true)" aria-label="Buscar por DNI">🔎</button></div>
+        <span class="hint" id="evl_dniAviso"></span></div>
+      <div class="field" style="grid-column:span 2"><label>Nombre completo</label><input id="evl_nombre" value="${esc(e.nombre || '')}"></div>
+      <div class="field"><label>Fecha de nacimiento</label><input type="date" id="evl_nac" value="${esc(e.nacimiento || '')}" oninput="document.getElementById('evl_edad').textContent=evlEdad(this.value)!==''?evlEdad(this.value)+' años':''"><span class="hint" id="evl_edad">${evlEdad(e.nacimiento) !== '' ? evlEdad(e.nacimiento) + ' años' : ''}</span></div>
+      <div class="field"><label>Grado de instrucción</label><input id="evl_grado" list="evl_grados" value="${esc(e.grado || GRADO_POR_DEFECTO)}" onfocus="this.select()">
+        <datalist id="evl_grados">${GRADOS_INSTRUCCION.map(g => `<option value="${g}">`).join('')}</datalist></div>
+      <div class="field"><label>Puesto laboral actual</label><input id="evl_puesto" value="${esc(e.puesto || '')}" placeholder="Si ya trabaja en la empresa"></div>
+      <div class="field"><label>Puesto al que postula</label><input id="evl_postula" value="${esc(e.postula || '')}"></div>
+      <div class="field"><label>Celular</label><input id="evl_cel" inputmode="tel" value="${esc(e.celular || '')}"></div>
+      <div class="field"><label>Correo</label><input id="evl_correo" type="email" value="${esc(e.correo || '')}"></div>
+      <div class="field"><label>Modalidad</label><select id="evl_mod">${['Virtual', 'Presencial'].map(m => `<option${m === e.modalidad ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
+      <div class="field"><label>Fecha de la consulta</label><input type="date" id="evl_fecha" value="${esc(e.fecha || todayISO())}"
+        onchange="const f=document.getElementById('evl_entrega'); if(f && !f.dataset.tocado) f.value=evlSumarDias(this.value, ${DIAS_PARA_ENTREGAR_INFORME})"></div>
+      <div class="field"><label>Hora de la consulta</label><input type="time" id="evl_hora" value="${esc(e.hora || '')}"></div>
+      <div class="field"><label>Psicóloga</label><select id="evl_prof"><option value="">—</option>${profs.map(p => `<option value="${p.id}"${p.id === (e.professionalId || mia.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      ${puedo('pagos.ver') ? `<div class="field"><label>Precio (S/)</label><input type="number" id="evl_precio" min="0" step="0.5" value="${esc(precio)}" oninput="this.dataset.tocado='1'"></div>` : ''}
+      ${evlCamposDeEntrega('evl', e)}
+      <div class="field" style="grid-column:1/-1"><label>Observación</label><input id="evl_obs" value="${esc(e.observacion || '')}"></div>
+    </div>
+    <h4 style="margin:12px 0 4px">Pruebas que se le envían</h4>
+    <p class="hint" style="margin:0 0 6px">El <b>Wartegg</b> se responde dentro del sistema: su enlace se crea solo al enviarlo. Las demás, por ahora, con un enlace externo (Google Forms u otro).</p>
+    <div id="evl_pruebas"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      ${evlListaDePruebas().map(n => `<button type="button" class="btn small secondary" onclick="evlAgregarPrueba(this.dataset.n)" data-n="${esc(n)}">+ ${esc(n.replace(/\s*\(.*\)$/, ''))}</button>`).join('')}
+      <button type="button" class="btn small secondary" onclick="const n=prompt('Nombre de la prueba'); if(n&&n.trim()) evlAgregarPrueba(n.trim())">+ Otra</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:14px">
+      <button class="btn" onclick="evlGuardarForm()">Guardar</button>
+      <button class="btn secondary" onclick="document.getElementById('evlForm').innerHTML=''">Cancelar</button>
+    </div></div>`;
+  document.getElementById('evl_entrega').addEventListener('input', ev => { ev.target.dataset.tocado = '1'; });
+  evlPintarPruebas();
+  caja.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+/* Las pruebas laborales de siempre más las del catálogo del centro. */
+function evlListaDePruebas(){
+  const cat = (DB.pruebas || []).map(p => p.nombre || p.name || '').filter(Boolean);
+  return [...new Set([...PRUEBAS_LABORALES, ...cat])];
+}
+function evlLeerPruebasDelForm(){
+  document.querySelectorAll('#evl_pruebas [data-i]').forEach(r => {
+    const i = Number(r.dataset.i); if(!evlPruebasForm[i]) return;
+    evlPruebasForm[i].enlace = r.querySelector('.evlEnlace').value.trim();
+    evlPruebasForm[i].estado = r.querySelector('.evlEstado').value;
+  });
+}
+function evlPintarPruebas(){
+  const caja = document.getElementById('evl_pruebas'); if(!caja) return;
+  caja.innerHTML = evlPruebasForm.length ? evlPruebasForm.map((p, i) => `<div data-i="${i}" style="display:grid;grid-template-columns:minmax(140px,1.2fr) 2fr 130px auto;gap:6px;align-items:center;margin:4px 0">
+      <b>${esc(p.nombre)}${evlTipo(p.nombre) ? '<br><span class="hint" style="font-weight:400">se responde en el sistema</span>' : ''}</b>
+      <input class="evlEnlace" placeholder="${evlTipo(p.nombre) ? 'Se crea solo al enviar las pruebas' : 'Enlace de la prueba (Google Forms, etc.)'}" value="${esc(p.enlace || '')}">
+      <select class="evlEstado">${ESTADOS_PRUEBA_LABORAL.map(s => `<option${s === p.estado ? ' selected' : ''}>${s}</option>`).join('')}</select>
+      <button type="button" class="btn small danger" onclick="evlLeerPruebasDelForm(); evlPruebasForm.splice(${i},1); evlPintarPruebas()" aria-label="Quitar">✕</button></div>`).join('')
+    : '<p class="hint">Ninguna todavía. Elige abajo una o varias.</p>';
+}
+function evlAgregarPrueba(nombre){
+  evlLeerPruebasDelForm();
+  if(evlPruebasForm.some(p => p.nombre === nombre)) return;
+  evlPruebasForm.push({nombre, enlace: '', estado: 'Pendiente'});
+  evlPintarPruebas();
+}
+async function evlBuscarDni(conBoton){
+  const dni = (document.getElementById('evl_dni').value || '').replace(/\D/g, '');
+  const nom = document.getElementById('evl_nombre'), aviso = document.getElementById('evl_dniAviso');
+  const decir = t => { if(aviso) aviso.textContent = t; };
+  if(dni.length !== 8){ if(conBoton) decir('El DNI tiene 8 dígitos.'); return; }
+  if(nom.value.trim() && !conBoton) return;
+  // Primero lo propio: una evaluación anterior trae además todos sus datos.
+  const antes = evlData().evaluados.filter(x => x.dni === dni && x.id !== evlEditando).pop();
+  if(antes){
+    const poner = (id, v) => { const el = document.getElementById(id); if(el && v && !el.value) el.value = v; };
+    nom.value = antes.nombre; poner('evl_nac', antes.nacimiento); poner('evl_cel', antes.celular); poner('evl_correo', antes.correo);
+    const g = document.getElementById('evl_grado'); if(antes.grado) g.value = antes.grado;
+    decir('Ya fue evaluado antes: se completaron sus datos.'); return;
+  }
+  const local = buscarDniEnBaseLocal(dni);
+  if(local){ nom.value = local.name; const c = document.getElementById('evl_cel'); if(local.phone && !c.value) c.value = local.phone; decir(`Encontrado en el registro del centro (${local.origen}).`); return; }
+  if(STORAGE_MODE !== 'api'){ decir('No está registrado: escribe el nombre a mano.'); return; }
+  decir('Buscando el DNI…');
+  try{
+    const r = await fetch('api/dni.php', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dni})});
+    const j = await r.json();
+    if(r.ok && j.ok && j.nombre){ nom.value = j.nombre; decir('Nombre encontrado por el DNI.'); }
+    else decir(j.error || 'No se encontró ese DNI: escribe el nombre a mano.');
+  }catch(e){ decir('No se pudo consultar el DNI: escribe el nombre a mano.'); }
+}
+async function evlGuardarForm(){
+  evlLeerPruebasDelForm();
+  const v = id => ((document.getElementById(id) || {}).value || '').trim();
+  const nombre = v('evl_nombre');
+  if(!nombre){ alert('Falta el nombre completo.'); return; }
+  const entrega = evlLeerEntrega('evl');
+  if(entrega.entregaPor === FORMAS_DE_ENTREGA[1] && !entrega.reunionFecha && !confirm('Elegiste entregar en reunión pero falta la fecha de la reunión. ¿Guardas igual?')) return;
+  const d = evlData();
+  const previo = d.evaluados.find(x => x.id === evlEditando) || {};
+  const ev = {...previo, ...entrega,
+    id: previo.id || uid(), empresaId: v('evl_empresa'), dni: v('evl_dni').replace(/\D/g, ''), nombre,
+    nacimiento: v('evl_nac'), grado: v('evl_grado') || GRADO_POR_DEFECTO, puesto: v('evl_puesto'), postula: v('evl_postula'),
+    celular: v('evl_cel'), correo: v('evl_correo'), modalidad: v('evl_mod'), fecha: v('evl_fecha'), hora: v('evl_hora'),
+    professionalId: v('evl_prof'), observacion: v('evl_obs'), pruebas: evlPruebasForm.map(p => ({...p})),
+    precio: document.getElementById('evl_precio') ? Number(v('evl_precio') || 0) : (previo.precio ?? evlEmpresaDe(v('evl_empresa')).precio)};
+  const repetido = d.evaluados.find(x => x.id !== ev.id && ev.dni && x.dni === ev.dni && x.empresaId === ev.empresaId && x.postula === ev.postula);
+  if(repetido && !confirm(`${repetido.nombre} ya está registrado para ${evlEmpresaDe(ev.empresaId).nombre} postulando a «${ev.postula || '—'}». ¿Lo registras otra vez?`)) return;
+  const i = d.evaluados.findIndex(x => x.id === ev.id);
+  if(i >= 0) d.evaluados[i] = ev; else d.evaluados.push(ev);
+  if(!(await evlGuardar())) return;
+  evlEditando = ''; renderPanel();
+  if(typeof showToast === 'function') showToast('Evaluado guardado');
+}
+
+/* ---- Grupo: la misma empresa, el mismo puesto, las mismas pruebas y la
+   misma entrega para varias personas. Se pega un DNI por línea; si la
+   línea trae además nombre y celular separados por coma, se usan. ---- */
+function evlNuevoGrupo(){
+  const caja = document.getElementById('evlForm'); if(!caja) return;
+  const emp = evlEmpresa || evlData().empresas[0].id;
+  caja.innerHTML = `<div class="card" style="background:var(--paper);margin-top:10px">
+    <h3 style="margin-top:0">Registrar un grupo</h3>
+    <div class="formgrid">
+      <div class="field"><label>Empresa</label><select id="evg_empresa">${evlOpcionesEmpresa(emp)}</select></div>
+      <div class="field"><label>Puesto al que postulan</label><input id="evg_postula"></div>
+      <div class="field"><label>Modalidad</label><select id="evg_mod"><option>Virtual</option><option>Presencial</option></select></div>
+      <div class="field"><label>Fecha de la consulta</label><input type="date" id="evg_fecha" value="${todayISO()}"
+        onchange="const f=document.getElementById('evg_entrega'); if(f && !f.dataset.tocado) f.value=evlSumarDias(this.value, ${DIAS_PARA_ENTREGAR_INFORME})"></div>
+      <div class="field"><label>Grado de instrucción (de todos; se cambia después)</label><input id="evg_grado" list="evl_grados2" value="${GRADO_POR_DEFECTO}" onfocus="this.select()">
+        <datalist id="evl_grados2">${GRADOS_INSTRUCCION.map(g => `<option value="${g}">`).join('')}</datalist></div>
+      ${evlCamposDeEntrega('evg', {fechaEntrega: evlSumarDias(todayISO(), DIAS_PARA_ENTREGAR_INFORME), entregaPor: FORMAS_DE_ENTREGA[0]})}
+    </div>
+    <div class="field"><label>Pruebas para todos</label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">${evlListaDePruebas().map((n, i) => `<label style="font-weight:400"><input type="checkbox" class="evgPrueba" value="${esc(n)}"${i < 3 ? ' checked' : ''}> ${esc(n)}</label>`).join('')}</div></div>
+    <div class="field"><label>Personas: una por línea — <span class="hint">DNI, nombre, celular (el nombre y el celular son opcionales)</span></label>
+      <textarea id="evg_lista" rows="7" placeholder="12345678, Juan Pérez Ríos, 987654321&#10;87654321"></textarea></div>
+    <label style="font-weight:400"><input type="checkbox" id="evg_buscar" checked> Si falta el nombre, buscarlo por el DNI (primero en el sistema y luego en RENIEC)</label>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" onclick="evlGuardarGrupo(this)">Registrar el grupo</button>
+      <button class="btn secondary" onclick="document.getElementById('evlForm').innerHTML=''">Cancelar</button>
+    </div></div>`;
+  document.getElementById('evg_entrega').addEventListener('input', ev => { ev.target.dataset.tocado = '1'; });
+}
+async function evlGuardarGrupo(btn){
+  const v = id => ((document.getElementById(id) || {}).value || '').trim();
+  const lineas = v('evg_lista').split(/\n+/).map(l => l.trim()).filter(Boolean);
+  if(!lineas.length){ alert('Escribe al menos un DNI.'); return; }
+  const pruebas = [...document.querySelectorAll('.evgPrueba:checked')].map(c => ({nombre: c.value, enlace: '', estado: 'Pendiente'}));
+  const buscar = document.getElementById('evg_buscar').checked;
+  const empresaId = v('evg_empresa'), precio = evlEmpresaDe(empresaId).precio, entrega = evlLeerEntrega('evg');
+  const d = evlData(), nuevos = [], sinNombre = [];
+  btn.disabled = true;
+  for(const l of lineas){
+    const [a, b, c] = l.split(/[,;\t]/).map(x => (x || '').trim());
+    const dni = (a || '').replace(/\D/g, '');
+    let nombre = b || '';
+    if(!nombre && buscar && dni.length === 8){
+      btn.textContent = `Buscando ${dni}…`;
+      const antes = d.evaluados.find(x => x.dni === dni), local = buscarDniEnBaseLocal(dni);
+      if(antes) nombre = antes.nombre; else if(local) nombre = local.name;
+      else if(STORAGE_MODE === 'api'){
+        try{ const r = await fetch('api/dni.php', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dni})});
+             const j = await r.json(); if(r.ok && j.ok && j.nombre) nombre = j.nombre; }catch(e){}
+      }
+    }
+    if(!nombre) sinNombre.push(dni || l);
+    nuevos.push({id: uid(), empresaId, dni, nombre, celular: c || '', nacimiento: '', grado: v('evg_grado') || GRADO_POR_DEFECTO,
+      puesto: '', postula: v('evg_postula'), modalidad: v('evg_mod'), fecha: v('evg_fecha'), hora: '', ...entrega,
+      professionalId: ((typeof miFichaDeProfesional === 'function' && miFichaDeProfesional()) || {}).id || '',
+      pruebas: pruebas.map(p => ({...p})), precio, observacion: ''});
+  }
+  d.evaluados.push(...nuevos);
+  btn.textContent = 'Guardando…';
+  if(!(await evlGuardar())){ d.evaluados.splice(-nuevos.length); btn.disabled = false; btn.textContent = 'Registrar el grupo'; return; }
+  renderPanel();
+  alert(`Se registraron ${nuevos.length} personas.` + (sinNombre.length ? `\n\nSin nombre (complétalo con ✏): ${sinNombre.join(', ')}` : '') + '\n\nCompleta la fecha de nacimiento de cada uno con ✏: hace falta para la edad del informe.');
+}
+
+/* ---- Enviar las pruebas por WhatsApp. El Wartegg lleva su enlace del
+   sistema, que se crea en ese momento (uno nuevo anula al anterior). ---- */
+function evlMensajePruebas(ev){
+  const emp = evlEmpresaDe(ev.empresaId), centro = centroParaMensaje();
+  const pendientes = (ev.pruebas || []).filter(p => p.estado !== 'Respondida');
+  const lista = pendientes.map((p, i) => `${i + 1}. ${p.nombre}${p.enlace ? '\n   👉 ' + p.enlace : ''}`).join('\n');
+  const dibujo = pendientes.some(p => evlTipo(p.nombre) === 'wartegg');
+  return `${saludoDelDia()}, ${nombreDePila(ev.nombre) || ''} 😊\n\n`
+    + `Le escribimos de ${centro}. Por encargo de ${emp.nombre} realizaremos su evaluación psicolaboral`
+    + `${ev.postula ? ` para el puesto de ${ev.postula}` : ''}.\n\n`
+    + (pendientes.length ? `Le pedimos desarrollar ${pendientes.length === 1 ? 'la siguiente prueba' : 'las siguientes pruebas'}:\n\n${lista}\n\n` : '')
+    + (dibujo ? 'La prueba de dibujo se hace en la misma página, con el dedo en el celular o con el mouse en la computadora. ' : '')
+    + (pendientes.some(p => ['disc', 'zavic'].includes(evlTipo(p.nombre))) ? 'Las pruebas con enlace del centro se responden en el mismo celular, tocando las respuestas. ' : '')
+    + `Hágalo con calma, en un lugar tranquilo y sin ayuda; no hay respuestas buenas ni malas. `
+    + `${ev.modalidad === 'Presencial' && ev.fecha ? `Le esperamos el ${fechaEnPalabras(ev.fecha)}${ev.hora ? ' a las ' + horaSillas(ev.hora) : ''}. ` : ''}`
+    + `Cualquier duda, escríbanos por aquí.\n\nGracias`;
+}
+async function evlEnviarPruebas(id){
+  const d = evlData(), ev = d.evaluados.find(x => x.id === id); if(!ev) return;
+  if(!(ev.pruebas || []).length){ alert('Primero agrégale las pruebas con ✏.'); return; }
+  const sinEnlace = ev.pruebas.filter(p => p.estado !== 'Respondida' && !p.enlace && !evlTipo(p.nombre)).map(p => p.nombre);
+  if(sinEnlace.length && !confirm(`Estas pruebas no tienen enlace: ${sinEnlace.join(', ')}.\n\n¿Envías el mensaje igual?`)) return;
+  let tel = ev.celular;
+  if(!tel){ tel = prompt('Celular del evaluado (9 dígitos):', ''); if(!tel) return; ev.celular = tel.trim(); }
+  if(!waLink(tel, 'x')){ alert('El celular no parece válido.'); return; }
+  // La ventana se abre antes de pedir el enlace: abierta después de esperar
+  // al servidor, el navegador la toma por una ventana emergente y la bloquea.
+  const w = window.open('', '_blank');
+  try{
+    for(const p of ev.pruebas){
+      if(p.estado !== 'Respondida' && evlTipo(p.nombre) && STORAGE_MODE === 'api' && !evlEnlaceVigente(ev, p)){
+        p.enlace = await evlPedirEnlace(ev.id, p.nombre);
+      }
+    }
+  }catch(e){ if(w) w.close(); alert(e.message); return; }
+  const url = waLink(tel, evlMensajePruebas(ev));
+  if(w) w.location.href = url; else window.open(url, '_blank');
+  ev.pruebas.forEach(p => { if(p.estado === 'Pendiente') p.estado = 'Enviada'; });
+  ev.enviadoEn = ev.enviadoEn || todayISO();
+  await evlGuardar(); evlEnlacesEn = 0; renderPanel();
+}
+
+/* ---- Lo que respondió: la hoja del Wartegg, como en papel. ---- */
+async function evlVerRespuestas(id){
+  const ev = evlData().evaluados.find(x => x.id === id); if(!ev) return;
+  let lista = [];
+  try{
+    const r = await fetch('api/index.php?accion=laboral_respuestas&uid=' + encodeURIComponent(id), {credentials: 'same-origin'});
+    const j = await r.json(); if(!r.ok || !j.ok) throw new Error(j.error || 'No se pudo leer.');
+    lista = j.respuestas || [];
+  }catch(e){ alert(e.message); return; }
+  if(!lista.length){ alert('Todavía no llegó ninguna respuesta.'); return; }
+  let m = document.getElementById('evlRespModal');
+  if(!m){ m = document.createElement('div'); m.id = 'evlRespModal'; document.body.appendChild(m); }
+  m.className = 'modalOverlay open';
+  const emp = evlEmpresaDe(ev.empresaId);
+  const min = s => s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
+  let def = null;
+  if(lista.some(x => x.tipo !== 'wartegg')){ try{ def = await evlDefiniciones(); }catch(e){} }
+  const hojas = lista.map((x, k) => {
+    if(x.tipo === 'disc' || x.tipo === 'zavic'){
+      return `<div id="evlResp_${k}" style="background:#fff;padding:14px">${def ? (x.tipo === 'disc' ? evlHojaDisc(x, ev, def) : evlHojaZavic(x, ev, def)) : 'No se pudo leer la lista de pruebas.'}</div>
+        <div style="margin:6px 0 16px">${botonesDeExportar('evlResp_' + k, x.prueba + ' ' + ev.nombre)}</div>`;
+    }
+    const r = x.respuestas || {}, c = r.cuadros || [], pf = r.preferencias || {}, dt = r.datos || {};
+    const tit = n => n ? `${n} · «${esc((c[n - 1] || {}).titulo || '')}»` : '—';
+    const orden = c.map((q, i) => ({i: i + 1, o: q.orden})).filter(q => q.o).sort((a, b) => a.o - b.o).map(q => q.i).join(' → ');
+    return `<div id="evlResp_${k}" style="background:#fff;padding:14px">
+      <div class="calTituloExport" style="font-weight:700;font-size:18px;margin-bottom:6px">${esc(x.prueba)} · ${esc(ev.nombre)}</div>
+      <table style="width:100%;font-size:13px;margin-bottom:10px"><tbody>
+        <tr><td><b>Nombre que escribió:</b> ${esc(dt.nombre || '')}</td><td><b>DNI:</b> ${esc(ev.dni || '')}</td><td><b>Empresa:</b> ${esc(emp.nombre)}</td></tr>
+        <tr><td><b>Edad:</b> ${esc(dt.edad || '')} · <b>Sexo:</b> ${esc(dt.sexo || '')}</td><td><b>Escolaridad:</b> ${esc(dt.grado || '')}</td><td><b>Profesión:</b> ${esc(dt.profesion || '')}</td></tr>
+        <tr><td><b>Lugar de nacimiento:</b> ${esc(dt.lugar || '')}</td><td><b>Enviado:</b> ${esc(fmtFechaCorta(String(x.enviado_en).slice(0, 10)))} ${esc(String(x.enviado_en).slice(11, 16))}</td><td><b>Tiempo total:</b> ${min(Number(x.segundos || 0))}</td></tr>
+      </tbody></table>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;background:#111;padding:8px;border-radius:6px">
+        ${c.map((q, i) => `<div style="background:#fff;position:relative">
+          <span style="position:absolute;top:3px;left:3px;background:#D8A854;color:#fff;font-weight:700;font-size:12px;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center" title="Orden en que lo dibujó">${q.orden || '·'}</span>
+          ${q.imagen ? `<img src="${q.imagen}" alt="Cuadro ${i + 1}" style="width:100%;display:block">` : '<div style="aspect-ratio:1"></div>'}
+          <div style="font-size:11.5px;padding:3px 5px;border-top:1px solid #ddd"><b>${i + 1}.</b> ${esc(q.titulo || '')}<span style="color:#888"> · ${min(Number(q.segundos || 0))}</span></div></div>`).join('')}
+      </div>
+      <table style="width:100%;font-size:13px;margin-top:10px"><tbody>
+        <tr><td><b>Orden de ejecución:</b> ${orden || '—'}</td></tr>
+        <tr><td><b>El que más le gustó:</b> ${tit(pf.masGusto)} · <b>El que menos:</b> ${tit(pf.menosGusto)}</td></tr>
+        <tr><td><b>El más fácil:</b> ${tit(pf.masFacil)} · <b>El más difícil:</b> ${tit(pf.masDificil)}</td></tr>
+      </tbody></table></div>
+      <div style="margin:6px 0 16px">${botonesDeExportar('evlResp_' + k, 'Wartegg ' + ev.nombre)}</div>`;
+  }).join('');
+  m.innerHTML = `<div class="receiptCard" style="max-width:980px;width:96vw"><div style="padding:18px 20px">
+    <h2 style="margin-top:0">Respuestas de ${esc(ev.nombre)}</h2>${hojas}
+    <button class="btn secondary" onclick="document.getElementById('evlRespModal').classList.remove('open')">Cerrar</button></div></div>`;
+}
+
+/* ---- El informe: el psicolaboral de siempre, con lo que ya se sabe. ---- */
+function evlInforme(id){
+  const ev = evlData().evaluados.find(x => x.id === id); if(!ev) return;
+  abrirDocumento('informe_laboral', '');
+  const emp = evlEmpresaDe(ev.empresaId);
+  Object.assign(docDatos, {
+    empresa: emp.nombre, puesto: ev.puesto || ev.postula || '',
+    tipo_evaluacion: ev.postula && !ev.puesto ? 'Selección de personal' : 'Evaluación de personal en actividad',
+    ev_nombre: ev.nombre, ev_dni: ev.dni, ev_edad: evlEdad(ev.nacimiento) !== '' ? evlEdad(ev.nacimiento) + ' años' : '',
+    ev_grado: ev.grado || ''});
+  const pr = (DB.professionals || []).find(p => p.id === ev.professionalId); if(pr) docDatos._profesional = pr;
+  renderDocumentoModal();
+}
+async function evlMarcarListo(id){
+  const ev = evlData().evaluados.find(x => x.id === id); if(!ev) return;
+  ev.informeListo = ev.informeListo ? '' : todayISO();
+  await evlGuardar(); renderPanel();
+}
+
+/* ---- Entregar a la empresa: por su correo y su WhatsApp, o confirmando
+   la reunión para leer los resultados. Uno o varios a la vez. ---- */
+function evlMensajeEntrega(evs){
+  const emp = evlEmpresaDe(evs[0].empresaId), centro = centroParaMensaje();
+  const saludo = `${saludoDelDia()}${emp.contacto ? ', ' + nombreDePila(emp.contacto) : ''}`;
+  const lista = evs.map(e => `• ${e.nombre}${e.dni ? ` (DNI ${e.dni})` : ''}${e.postula || e.puesto ? ` — ${e.postula || e.puesto}` : ''}`).join('\n');
+  const reunion = evs.find(e => e.entregaPor === FORMAS_DE_ENTREGA[1] && e.reunionFecha);
+  if(reunion){
+    return `${saludo}. Le saluda ${centro}.\n\nLe confirmamos la reunión para la lectura de los resultados de la evaluación psicolaboral de:\n\n${lista}\n\n`
+      + `📅 ${fechaEnPalabras(reunion.reunionFecha)}${reunion.reunionHora ? ' a las ' + horaSillas(reunion.reunionHora) : ''}\n`
+      + `${reunion.reunionLugar ? '📍 ' + reunion.reunionLugar + '\n' : ''}\nQuedamos atentos. Gracias`;
+  }
+  return `${saludo}. Le saluda ${centro}.\n\nLe hacemos llegar ${evs.length === 1 ? 'el informe psicolaboral' : 'los informes psicolaborales'} de:\n\n${lista}\n\n`
+    + `Quedamos atentos a cualquier consulta o, si lo prefieren, a coordinar una reunión para explicar los resultados. Gracias`;
+}
+function evlEntregar(ids){
+  const d = evlData(), evs = ids.map(id => d.evaluados.find(x => x.id === id)).filter(Boolean);
+  if(!evs.length) return;
+  const emp = evlEmpresaDe(evs[0].empresaId);
+  if(evs.some(e => e.empresaId !== evs[0].empresaId)){ alert('Elige primero una sola empresa arriba.'); return; }
+  let m = document.getElementById('evlEntregaModal');
+  if(!m){ m = document.createElement('div'); m.id = 'evlEntregaModal'; document.body.appendChild(m); }
+  m.className = 'modalOverlay open';
+  const correos = String(emp.correosInforme || '').split(/[,;\s]+/).filter(x => x.includes('@'));
+  const yaEntregado = evs.every(e => e.entregado);
+  m.innerHTML = `<div class="receiptCard" style="max-width:620px"><div style="padding:22px 24px">
+    <h2 style="margin-top:0">📤 Entregar ${evs.length === 1 ? 'el informe' : evs.length + ' informes'} a ${esc(emp.nombre)}</h2>
+    ${yaEntregado ? `<p class="hint" style="color:var(--ok)">Ya figura entregado${evs.length === 1 ? ' el ' + esc(fmtFechaCorta(evs[0].entregado)) : ''}.</p>` : ''}
+    <p class="hint">Correos de la empresa: <b>${correos.length ? esc(correos.join(', ')) : 'no hay'}</b> · WhatsApp: <b>${esc(emp.whatsappInforme || emp.telefono || 'no hay')}</b>
+      — se cambian en 🏢 Empresas.</p>
+    <textarea id="evlEntregaTxt" rows="11" style="width:100%;font-family:inherit;font-size:14px">${esc(evlMensajeEntrega(evs))}</textarea>
+    <p class="hint">⚠ El PDF del informe hay que <b>adjuntarlo a mano</b>: ni WhatsApp ni el correo lo pueden poner solos. Sácalo con 📄 en la fila de cada persona.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn secondary" onclick="evlAbrirWaEmpresa('${emp.id || ''}')">💬 WhatsApp de la empresa</button>
+      <button class="btn secondary" onclick="evlAbrirCorreoEmpresa('${emp.id || ''}', ${evs.length})">✉ Correo</button>
+      <button class="btn secondary" onclick="copyToClipboard(document.getElementById('evlEntregaTxt').value, this)">📋 Copiar</button>
+      ${yaEntregado ? `<button class="btn secondary" onclick="evlDesmarcarEntrega(${JSON.stringify(ids).replace(/"/g, "'")})">↺ No se entregó</button>`
+                    : `<button class="btn" onclick="evlMarcarEntregado(${JSON.stringify(ids).replace(/"/g, "'")})">✅ Marcar como entregado</button>`}
+      <button class="btn secondary" onclick="document.getElementById('evlEntregaModal').classList.remove('open')">Cerrar</button>
+    </div></div></div>`;
+}
+function evlAbrirWaEmpresa(empId){
+  const emp = evlEmpresaDe(empId), txt = document.getElementById('evlEntregaTxt').value;
+  const tel = emp.whatsappInforme || emp.telefono || '';
+  window.open(waLink(tel, txt) || `https://api.whatsapp.com/send?text=${encodeURIComponent(txt)}`, '_blank');
+}
+function evlAbrirCorreoEmpresa(empId, n){
+  const emp = evlEmpresaDe(empId), txt = document.getElementById('evlEntregaTxt').value;
+  const correos = String(emp.correosInforme || '').split(/[,;\s]+/).filter(x => x.includes('@')).join(',');
+  const asunto = n === 1 ? 'Informe psicolaboral' : `Informes psicolaborales (${n})`;
+  location.href = `mailto:${correos}?subject=${encodeURIComponent(asunto + ' — ' + centroParaMensaje())}&body=${encodeURIComponent(txt)}`;
+}
+async function evlMarcarEntregado(ids){
+  const d = evlData(), hoy = todayISO();
+  ids.forEach(id => { const e = d.evaluados.find(x => x.id === id); if(e){ e.entregado = hoy; if(!e.informeListo) e.informeListo = hoy; } });
+  if(await evlGuardar()){ document.getElementById('evlEntregaModal').classList.remove('open'); renderPanel(); if(typeof showToast === 'function') showToast('Marcado como entregado'); }
+}
+async function evlDesmarcarEntrega(ids){
+  const d = evlData(); ids.forEach(id => { const e = d.evaluados.find(x => x.id === id); if(e) e.entregado = ''; });
+  if(await evlGuardar()){ document.getElementById('evlEntregaModal').classList.remove('open'); renderPanel(); }
+}
+async function evlBorrar(id){
+  const d = evlData(), ev = d.evaluados.find(x => x.id === id); if(!ev) return;
+  if(!confirm(`¿Eliminar a ${ev.nombre}?`)) return;
+  d.evaluados = d.evaluados.filter(x => x.id !== id);
+  await evlGuardar(); renderPanel();
+}
+
+/* ---- Empresas: a dónde se mandan los informes es dato de la empresa. ---- */
+function evlFilaEmpresa(e, dinero, conQuitar){
+  return `<tr data-emp="${e.id}"><td><input class="e_nom" value="${esc(e.nombre || '')}" placeholder="Nombre de la empresa"><input class="e_razon" value="${esc(e.razonSocial || '')}" placeholder="Razón social (para el informe)" style="margin-top:4px"></td>
+    <td><label style="cursor:pointer;display:block;text-align:center" title="Logo de la empresa: sale en el informe y en las pruebas"><img class="e_logoVer" src="${e.logo || ''}" style="max-height:36px;max-width:90px;${e.logo ? '' : 'display:none'}"><span class="hint" style="${e.logo ? 'display:none' : ''}">📷 Subir</span>
+      <input type="file" accept="image/*" style="display:none" onchange="evlLeerLogo(this)"></label><input type="hidden" class="e_logo" value="${esc(e.logo || '')}"></td>
+    <td><input class="e_ruc" maxlength="11" value="${esc(e.ruc || '')}"></td>
+    <td><input class="e_con" value="${esc(e.contacto || '')}" placeholder="A quién se dirige"></td><td><input class="e_tel" value="${esc(e.telefono || '')}"></td>
+    <td><input class="e_mail" value="${esc(e.correosInforme || '')}" placeholder="uno@empresa.com, otro@…"></td><td><input class="e_wa" value="${esc(e.whatsappInforme || '')}" placeholder="Si es otro número"></td>
+    ${dinero ? `<td><input class="e_pre" type="number" min="0" step="0.5" value="${esc(e.precio ?? '')}" style="width:80px"></td>` : ''}
+    <td>${conQuitar ? `<button class="btn small danger" onclick="this.closest('tr').remove()" aria-label="Quitar">✕</button>` : ''}</td></tr>`;
+}
+/* El logo se achica antes de guardarlo: va dentro del documento y en
+   cada informe, y una foto del celular pesaría megas. */
+function evlLeerLogo(inp){
+  const f = inp.files && inp.files[0]; if(!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 480 / img.width, 200 / img.height), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      const url = cv.toDataURL('image/png'), td = inp.closest('td');
+      td.querySelector('.e_logo').value = url;
+      const ver = td.querySelector('.e_logoVer'); ver.src = url; ver.style.display = '';
+      td.querySelector('.hint').style.display = 'none';
+    };
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+}
+function evlEmpresaForm(){
+  const caja = document.getElementById('evlForm'); if(!caja) return;
+  const d = evlData(), dinero = puedo('pagos.ver');
+  caja.innerHTML = `<div class="card" style="background:var(--paper);margin-top:10px">
+    <h3 style="margin-top:0">Empresas</h3>
+    <div class="tableWrap"><table id="evl_tablaEmp"><thead><tr><th>Empresa</th><th>Logo</th><th>RUC</th><th>Contacto</th><th>Teléfono</th><th>Correos para los informes</th><th>WhatsApp para los informes</th>${dinero ? '<th>Precio</th>' : ''}<th></th></tr></thead><tbody>
+      ${d.empresas.map(e => evlFilaEmpresa(e, dinero, !d.evaluados.some(x => x.empresaId === e.id))).join('')}
+    </tbody></table></div>
+    <button class="btn small secondary" style="margin-top:6px" onclick="evlFilaEmpresaNueva()">+ Empresa</button>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" onclick="evlGuardarEmpresas()">Guardar empresas</button>
+      <button class="btn secondary" onclick="document.getElementById('evlForm').innerHTML=''">Cerrar</button>
+    </div></div>`;
+}
+function evlFilaEmpresaNueva(){
+  const tb = document.querySelector('#evl_tablaEmp tbody'); if(!tb) return;
+  tb.insertAdjacentHTML('beforeend', evlFilaEmpresa({id: uid(), precio: PRECIO_EVALUACION_LABORAL}, puedo('pagos.ver'), true));
+  tb.lastElementChild.querySelector('.e_nom').focus();
+}
+async function evlGuardarEmpresas(){
+  const d = evlData(), filas = [...document.querySelectorAll('#evlForm tr[data-emp]')];
+  const lista = [];
+  for(const r of filas){
+    const g = c => (r.querySelector(c) || {}).value;
+    const nombre = (g('.e_nom') || '').trim(); if(!nombre) continue;
+    const ruc = (g('.e_ruc') || '').replace(/\D/g, '');
+    if(ruc && ruc.length !== 11){ alert(`El RUC de ${nombre} debe tener 11 dígitos.`); return; }
+    const antes = d.empresas.find(e => e.id === r.dataset.emp) || {};
+    lista.push({...antes, id: r.dataset.emp, nombre, ruc, razonSocial: (g('.e_razon') || '').trim(), logo: g('.e_logo') || '', contacto: (g('.e_con') || '').trim(), telefono: (g('.e_tel') || '').trim(),
+      correosInforme: (g('.e_mail') || '').trim(), whatsappInforme: (g('.e_wa') || '').trim(),
+      precio: r.querySelector('.e_pre') ? Number(g('.e_pre') || 0) : (antes.precio ?? PRECIO_EVALUACION_LABORAL)});
+  }
+  if(!lista.length){ alert('Tiene que quedar al menos una empresa.'); return; }
+  d.empresas = lista;
+  if(await evlGuardar()){ renderPanel(); if(typeof showToast === 'function') showToast('Empresas guardadas'); }
+}
+/* ---- Cobros a la empresa ---- */
+function evlCobroForm(){
+  const caja = document.getElementById('evlForm'); if(!caja) return;
+  const emp = evlEmpresa || evlData().empresas[0].id;
+  caja.innerHTML = `<div class="card" style="background:var(--paper);margin-top:10px">
+    <h3 style="margin-top:0">Registrar un cobro a la empresa</h3>
+    <div class="formgrid">
+      <div class="field"><label>Empresa</label><select id="evc_empresa" onchange="evlPintarPorCobrar()">${evlOpcionesEmpresa(emp)}</select></div>
+      <div class="field"><label>Fecha</label><input type="date" id="evc_fecha" value="${todayISO()}"></div>
+      <div class="field"><label>Medio</label><select id="evc_medio">${['Transferencia', 'Yape', 'Plin', 'Efectivo', 'Otro'].map(m => `<option>${m}</option>`).join('')}</select></div>
+      <div class="field"><label>N° de operación / factura</label><input id="evc_op"></div>
+    </div>
+    <div id="evc_lista" style="margin-top:8px"></div>
+    <div class="formgrid">
+      <div class="field"><label>Monto cobrado (S/)</label><input type="number" id="evc_monto" min="0" step="0.5"><span class="hint">Se calcula con los marcados; cámbialo si pagó otra cosa.</span></div>
+      <div class="field"><label>Nota</label><input id="evc_nota" placeholder="Opcional"></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" onclick="evlGuardarCobro()">Guardar cobro</button>
+      <button class="btn secondary" onclick="document.getElementById('evlForm').innerHTML=''">Cancelar</button>
+    </div></div>`;
+  evlPintarPorCobrar();
+  caja.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function evlPintarPorCobrar(){
+  const emp = (document.getElementById('evc_empresa') || {}).value, caja = document.getElementById('evc_lista'); if(!caja) return;
+  const pag = evlPagados(emp);
+  const evs = evlData().evaluados.filter(e => e.empresaId === emp && !pag.has(e.id)).sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+  caja.innerHTML = evs.length ? `<b>¿A quiénes cubre este pago?</b> <span class="hint">(${evs.length} por cobrar)</span>
+    <div style="margin:4px 0"><button class="btn small secondary" onclick="document.querySelectorAll('.evc_ev').forEach(c=>c.checked=true); evlSumarMarcados()">Marcar todos</button>
+      <button class="btn small secondary" onclick="document.querySelectorAll('.evc_ev').forEach(c=>c.checked=false); evlSumarMarcados()">Ninguno</button></div>
+    <div class="tableWrap"><table><tbody>${evs.map(e => `<tr><td><input type="checkbox" class="evc_ev" value="${e.id}" data-p="${Number(e.precio || 0)}" onchange="evlSumarMarcados()" style="width:auto"></td>
+      <td>${esc(e.nombre)}<br><span class="hint">${e.fecha ? esc(fmtFechaCorta(e.fecha)) : ''}${e.postula ? ' · ' + esc(e.postula) : ''} · ${esc(evlEstado(e).t)}</span></td><td>${fmtMoney(Number(e.precio || 0))}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="hint">Esta empresa no tiene evaluados por cobrar. Si igual registras un monto, queda como pago a cuenta.</p>';
+  evlSumarMarcados();
+}
+function evlSumarMarcados(){
+  const s = [...document.querySelectorAll('.evc_ev:checked')].reduce((t, c) => t + Number(c.dataset.p || 0), 0);
+  const m = document.getElementById('evc_monto'); if(m) m.value = s || '';
+}
+async function evlGuardarCobro(){
+  const v = id => ((document.getElementById(id) || {}).value || '').trim();
+  const monto = Number(v('evc_monto'));
+  if(!(monto > 0)){ alert('Escribe el monto cobrado.'); return; }
+  const ids = [...document.querySelectorAll('.evc_ev:checked')].map(c => c.value);
+  const esperado = [...document.querySelectorAll('.evc_ev:checked')].reduce((t, c) => t + Number(c.dataset.p || 0), 0);
+  if(ids.length && Math.abs(esperado - monto) > 0.009 && !confirm(`Los ${ids.length} marcados suman ${fmtMoney(esperado)} y el monto es ${fmtMoney(monto)}.\n\n¿Guardar igual? Quedarán como pagados los marcados.`)) return;
+  const d = evlData();
+  const cobro = {id: uid(), empresaId: v('evc_empresa'), monto, fecha: v('evc_fecha') || todayISO(), medio: v('evc_medio'), operacion: v('evc_op'), nota: v('evc_nota')};
+  if(ids.length) cobro.evaluados = ids;
+  d.cobros.push(cobro);
+  if(await evlGuardar()){ renderPanel(); if(typeof showToast === 'function') showToast(ids.length ? `Cobro registrado: ${ids.length} evaluado${ids.length === 1 ? '' : 's'} pagado${ids.length === 1 ? '' : 's'}` : 'Cobro registrado'); }
+}async function evlBorrarCobro(id){
+  if(!confirm('¿Eliminar este cobro?')) return;
+  const d = evlData(); d.cobros = d.cobros.filter(c => c.id !== id);
+  await evlGuardar(); renderPanel();
+}
+
+/* ==================== DISC, ZAVIC, INFORME Y COBRO POR EVALUADO ====================
+
+   El DISC y el Zavic se responden por enlace (laborales/pruebas.json tiene
+   las palabras y las situaciones) y el panel los corrige con una CLAVE.
+
+   La clave no se manda al evaluado y no está escrita como verdad: el
+   sistema propone una (cada palabra o respuesta, con la dimensión a la que
+   apunta) y queda marcada «sin revisar» hasta que alguien la compare con
+   su manual y la confirme. Un puntaje sacado de una clave que nadie
+   comprobó es un número inventado, y en un informe que se entrega a una
+   empresa eso no se puede permitir: por eso el aviso sale en el resultado
+   y en el informe hasta que se revisa. */
+const DIM_DISC = {D: 'Dominancia', I: 'Influencia', S: 'Estabilidad', C: 'Cumplimiento'};
+const DIM_ZAVIC = {M: 'Moral', L: 'Legalidad', I: 'Indiferencia', C: 'Corrupto', E: 'Económico', P: 'Político', S: 'Social', R: 'Religioso'};
+const VALORES_ZAVIC = ['M', 'L', 'I', 'C'], INTERESES_ZAVIC = ['E', 'P', 'S', 'R'];
+const CLAVE_DISC_PROPUESTA = ['IDCS','CDIS','ICDS','ICSD','DCIS','SICD','ICDS','ICSD','CSID','DISC','CSDI','ISCD','DSIC','CSDI',
+  'ICDS','CDSI','ISDC','SDCI','DISC','ISCD','CSID','ICDS','ICDS','ISDC','DCSI','ICDS','DSIC','CDIS'];
+const CLAVE_ZAVIC_PROPUESTA = ['SPER','RSEP','MLCI','ICLM','SPRE','MLCI','SEPR','MILC','LMCI','EPRS',
+  'ESRP','IMCL','MLIC','ERSP','CILM','EPRS','ILCM','REPS','MICL','EPRS'];
+const PATRONES_DISC = ['Desarrollador', 'Orientado a resultados', 'Inspirador', 'Creativo', 'Promotor', 'Persuasivo', 'Consejero',
+  'Agente', 'Evaluador', 'Especialista', 'Triunfador', 'Perfeccionista', 'Profesional', 'Investigador', 'Pensador objetivo'];
+const CAMPOS_PATRON = [['emociones', 'Emociones'], ['meta', 'Meta'], ['juzga', 'Juzga a los demás por'], ['influye', 'Influye en los demás mediante'],
+  ['valor', 'Su valor para la organización'], ['abusa', 'Abusa de'], ['presion', 'Bajo presión'], ['teme', 'Teme'], ['eficaz', 'Sería más eficaz si']];
+/* El único patrón que viene escrito es el que Luis ya usó en un informe
+   entregado; los demás se escriben una vez desde su manual y quedan. */
+const PATRON_CONSEJERO = {emociones: 'Es fácil de abordar, afectuoso y comprensivo.', meta: 'La amistad; la felicidad.',
+  juzga: 'Su aceptación positiva; generalmente busca el lado bueno de las personas.', influye: 'Las relaciones personales, al practicar la política de «puertas abiertas».',
+  valor: 'Estable, predecible; una amplia esfera de amistades; sabe escuchar.', abusa: 'Acercamiento indirecto, intolerancia.',
+  presion: 'Se torna demasiado flexible e íntimo; confía demasiado en todos sin distinción.', teme: 'Presionar a los demás; que se le acuse de hacer daño.',
+  eficaz: 'Prestara más atención a las fechas límite; tuviera más iniciativa para realizar el trabajo.',
+  texto: 'Tiene el don particular de resolver los problemas de los demás. Impresiona con su afecto, empatía y comprensión. Le es fácil encontrar lo bueno en las personas y asume una actitud optimista. Sabe escuchar, en especial ante los problemas; es discreto en sus sugerencias y no trata de imponer sus ideas.\n\nSuele ser muy tolerante y paciente con quienes no rinden en el trabajo. Bajo presión le cuesta abordar los problemas de desempeño en forma directa y suele ser indirecto para ordenar, exigir o disciplinar. En ocasiones requiere ayuda para fijar y cumplir fechas realistas.\n\nPuede tomar la crítica como algo personal, pero responde en forma positiva si recibe reconocimiento por un trabajo bien hecho. En un puesto de responsabilidad cuida la calidad de las condiciones de trabajo y reconoce a los miembros de su equipo.'};
+const CAMPOS_WARTEGG = [['Área personal', 'Percepción de sí mismo'], ['Relaciones interpersonales', 'Comportamiento afectivo y sensibilidad'],
+  ['Relaciones interpersonales', 'Comportamiento afectivo y sensibilidad'], ['Objetivos y energía vital', 'Campo laboral'],
+  ['Objetivos y energía vital', 'Campo laboral'], ['Área intelectual', 'Representa el raciocinio'],
+  ['Normas y valores', 'Aceptación e identificación de lo social'], ['Manejo de conflictos internos', 'Comportamiento frente a represiones y ansiedades']];
+const CATEGORIAS_RAVEN = ['Superior', 'Superior al término medio', 'Término medio', 'Inferior al término medio', 'Deficiente'];
+const CONCLUSIONES_LABORAL = ['APTO', 'APTO CON OBSERVACIONES', 'NO APTO'];
+let evlPruebasDef = null;
+
+async function evlDefiniciones(){
+  if(evlPruebasDef) return evlPruebasDef;
+  const r = await fetch('laborales/pruebas.json', {cache: 'no-store'});
+  evlPruebasDef = await r.json();
+  return evlPruebasDef;
+}
+function evlClaves(){
+  const d = evlData();
+  if(!d.claves || typeof d.claves !== 'object') d.claves = {};
+  const c = d.claves;
+  if(!Array.isArray(c.disc) || c.disc.length !== 28) c.disc = CLAVE_DISC_PROPUESTA.slice();
+  if(!Array.isArray(c.zavic) || c.zavic.length !== 20) c.zavic = CLAVE_ZAVIC_PROPUESTA.slice();
+  return c;
+}
+function evlPatrones(){
+  const d = evlData();
+  if(!d.patronesDisc || typeof d.patronesDisc !== 'object') d.patronesDisc = {};
+  if(!d.patronesDisc.Consejero) d.patronesDisc.Consejero = {...PATRON_CONSEJERO};
+  return d.patronesDisc;
+}
+
+/* ---- Corrección ---- */
+function evlPuntajeDisc(r){
+  const clave = evlClaves().disc, mas = {D: 0, I: 0, S: 0, C: 0}, menos = {D: 0, I: 0, S: 0, C: 0};
+  (r.grupos || []).forEach((g, i) => {
+    const k = clave[i] || '';
+    if(g.mas >= 0 && mas[k[g.mas]] !== undefined) mas[k[g.mas]]++;
+    if(g.menos >= 0 && menos[k[g.menos]] !== undefined) menos[k[g.menos]]++;
+  });
+  const dif = {}; Object.keys(mas).forEach(x => dif[x] = mas[x] - menos[x]);
+  const orden = Object.keys(dif).sort((a, b) => dif[b] - dif[a]);
+  return {mas, menos, dif, altos: orden.filter(x => dif[x] > 0)};
+}
+function evlPuntajeZavic(r){
+  const clave = evlClaves().zavic, p = {M: 0, L: 0, I: 0, C: 0, E: 0, P: 0, S: 0, R: 0};
+  (r.situaciones || []).forEach((v, i) => (v || []).forEach((n, k) => { const dim = (clave[i] || '')[k]; if(p[dim] !== undefined) p[dim] += Number(n) || 0; }));
+  return p;
+}
+function evlAvisoClave(cual){
+  const c = evlClaves();
+  return c[cual + 'Revisada'] ? '' : `<div class="hint" style="background:#fdf3e2;border:1px solid #e9cf9a;border-radius:8px;padding:6px 10px;margin:6px 0;color:#8a5a00">⚠ La clave de corrección del ${cual === 'disc' ? 'DISC' : 'Zavic'} es la que propuso el sistema y <b>nadie la ha revisado</b>: compárala con tu manual en «🔑 Claves de corrección» antes de usar este puntaje en un informe.</div>`;
+}
+/* Barras con tablas: Word y la impresión las respetan; un SVG en Word no sale. */
+function evlBarras(items, max, color){
+  return `<table style="width:100%;border-collapse:collapse;font-size:12px">${items.map(([et, v]) => `<tr>
+    <td style="width:120px;padding:3px 6px;font-weight:700">${esc(et)}</td>
+    <td style="padding:3px 0"><table style="width:100%;border-collapse:collapse"><tr>
+      <td style="width:${Math.max(1, Math.round(Math.max(0, v) / max * 100))}%;background:${color};height:16px"></td><td style="width:${100 - Math.max(1, Math.round(Math.max(0, v) / max * 100))}%;background:#eef2f5"></td></tr></table></td>
+    <td style="width:42px;text-align:right;padding:3px 6px;font-weight:700">${v}</td></tr>`).join('')}</table>`;
+}
+
+/* ---- Hojas de respuesta del DISC y del Zavic (las abre 👁) ---- */
+function evlCabeceraRespuesta(x, ev){
+  const dt = (x.respuestas || {}).datos || {};
+  return `<div class="calTituloExport" style="font-weight:700;font-size:18px;margin-bottom:6px">${esc(x.prueba)} · ${esc(ev.nombre)}</div>
+    <p class="hint" style="margin:0 0 8px">Nombre que escribió: <b>${esc(dt.nombre || '')}</b> · Enviado el ${esc(fmtFechaCorta(String(x.enviado_en).slice(0, 10)))} ${esc(String(x.enviado_en).slice(11, 16))} · ${Math.max(1, Math.round(Number(x.segundos || 0) / 60))} min</p>`;
+}
+function evlHojaDisc(x, ev, def){
+  const r = x.respuestas || {}, pz = evlPuntajeDisc(r), clave = evlClaves().disc;
+  const filas = (r.grupos || []).map((g, i) => `<tr><td>${i + 1}</td><td>${esc((def.disc.grupos[i] || [])[g.mas] || '—')} <span class="hint">(${(clave[i] || '')[g.mas] || '?'})</span></td>
+    <td>${esc((def.disc.grupos[i] || [])[g.menos] || '—')} <span class="hint">(${(clave[i] || '')[g.menos] || '?'})</span></td></tr>`).join('');
+  return `${evlCabeceraRespuesta(x, ev)}${evlAvisoClave('disc')}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+      <div><b>Más</b>${evlBarras(Object.keys(DIM_DISC).map(k => [DIM_DISC[k], pz.mas[k]]), 28, '#24546C')}</div>
+      <div><b>Menos</b>${evlBarras(Object.keys(DIM_DISC).map(k => [DIM_DISC[k], pz.menos[k]]), 28, '#C078A8')}</div>
+      <div><b>Diferencia (más − menos)</b>${evlBarras(Object.keys(DIM_DISC).map(k => [DIM_DISC[k], pz.dif[k]]), 28, '#D8A854')}
+        <p class="hint">Lo más alto: <b>${pz.altos.map(k => DIM_DISC[k]).join(', ') || '—'}</b>. El patrón se elige en el informe (📄).</p></div>
+    </div>
+    <details style="margin-top:8px"><summary>Ver las 28 respuestas</summary><table style="font-size:13px"><thead><tr><th>#</th><th>Más</th><th>Menos</th></tr></thead><tbody>${filas}</tbody></table></details>`;
+}
+function evlHojaZavic(x, ev, def){
+  const r = x.respuestas || {}, pz = evlPuntajeZavic(r), clave = evlClaves().zavic;
+  const filas = (r.situaciones || []).map((v, i) => `<tr><td>${i + 1}</td>${(v || []).map((n, k) => `<td>${'ABCD'[k]}: <b>${n}</b> <span class="hint">(${(clave[i] || '')[k] || '?'})</span></td>`).join('')}</tr>`).join('');
+  const sv = VALORES_ZAVIC.reduce((s, k) => s + pz[k], 0), si = INTERESES_ZAVIC.reduce((s, k) => s + pz[k], 0);
+  return `${evlCabeceraRespuesta(x, ev)}${evlAvisoClave('zavic')}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">
+      <div><b>Valores</b> <span class="hint">(suman ${sv})</span>${evlBarras(VALORES_ZAVIC.map(k => [DIM_ZAVIC[k], pz[k]]), 40, '#24546C')}</div>
+      <div><b>Intereses</b> <span class="hint">(suman ${si})</span>${evlBarras(INTERESES_ZAVIC.map(k => [DIM_ZAVIC[k], pz[k]]), 40, '#3C6C78')}</div>
+    </div>
+    ${sv !== 100 || si !== 100 ? `<p class="hint" style="color:#8a5a00">Con la clave actual, valores e intereses no suman 100 cada uno: eso suele indicar una situación asignada al grupo equivocado en la clave.</p>` : ''}
+    <details style="margin-top:8px"><summary>Ver las 20 situaciones</summary><table style="font-size:13px"><tbody>${filas}</tbody></table></details>`;
+}
+
+/* ---- Claves de corrección: se revisan una vez contra el manual ---- */
+async function evlClavesForm(){
+  const caja = document.getElementById('evlForm'); if(!caja) return;
+  let def; try{ def = await evlDefiniciones(); }catch(e){ alert('No se pudo leer la lista de pruebas.'); return; }
+  const c = evlClaves();
+  const sel = (nombre, v, ops) => `<select class="evk" data-k="${nombre}" style="width:auto;padding:2px 4px">${ops.map(o => `<option${o === v ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
+  const disc = def.disc.grupos.map((g, i) => `<tr><td>${i + 1}</td>${g.map((w, k) => `<td>${esc(w)} ${sel(`disc_${i}_${k}`, (c.disc[i] || '')[k], ['D', 'I', 'S', 'C'])}</td>`).join('')}</tr>`).join('');
+  const zav = def.zavic.situaciones.map(([t, ops], i) => {
+    const grupo = VALORES_ZAVIC.includes((c.zavic[i] || '')[0]) ? VALORES_ZAVIC : INTERESES_ZAVIC;
+    return `<tr><td>${i + 1}</td><td style="max-width:260px">${esc(t)}</td>${ops.map((o, k) => `<td title="${esc(o)}">${'ABCD'[k]} ${sel(`zavic_${i}_${k}`, (c.zavic[i] || '')[k], Object.keys(DIM_ZAVIC))}<div class="hint" style="max-width:150px">${esc(o.slice(0, 60))}${o.length > 60 ? '…' : ''}</div></td>`).join('')}</tr>`;
+  }).join('');
+  caja.innerHTML = `<div class="card" style="background:var(--paper);margin-top:10px">
+    <h3 style="margin-top:0">🔑 Claves de corrección</h3>
+    <p class="hint">Cada palabra del DISC apunta a una letra (D, I, S, C) y cada respuesta del Zavic a una dimensión (M moral, L legalidad, I indiferencia, C corrupto, E económico, P político, S social, R religioso). La clave que viene es una <b>propuesta del sistema</b>: compárala con tu manual, corrige lo que no coincida y márcala como revisada. Los puntajes ya enviados se recalculan solos con la clave nueva.</p>
+    <details open><summary><b>DISC</b> — ${c.discRevisada ? `✓ revisada el ${esc(fmtFechaCorta(c.discRevisada))}` : '⚠ sin revisar'}</summary>
+      <div class="tableWrap"><table style="font-size:12.5px"><tbody>${disc}</tbody></table></div>
+      <label style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="evk_discOk" ${c.discRevisada ? 'checked' : ''} style="width:auto"> La comparé con mi manual y está correcta</label></details>
+    <details><summary><b>Zavic</b> — ${c.zavicRevisada ? `✓ revisada el ${esc(fmtFechaCorta(c.zavicRevisada))}` : '⚠ sin revisar'}</summary>
+      <div class="tableWrap"><table style="font-size:12.5px"><tbody>${zav}</tbody></table></div>
+      <label style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="evk_zavicOk" ${c.zavicRevisada ? 'checked' : ''} style="width:auto"> La comparé con mi manual y está correcta</label></details>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" onclick="evlGuardarClaves()">Guardar claves</button>
+      <button class="btn secondary" onclick="document.getElementById('evlForm').innerHTML=''">Cerrar</button>
+    </div></div>`;
+}
+async function evlGuardarClaves(){
+  const c = evlClaves(), disc = c.disc.map(s => s.split('')), zav = c.zavic.map(s => s.split(''));
+  document.querySelectorAll('#evlForm select.evk').forEach(s => {
+    const [p, i, k] = s.dataset.k.split('_');
+    (p === 'disc' ? disc : zav)[Number(i)][Number(k)] = s.value;
+  });
+  const malos = disc.map((g, i) => [...g].sort().join('') === 'CDIS' ? 0 : i + 1).filter(Boolean);
+  if(malos.length && !confirm(`En el DISC, los grupos ${malos.join(', ')} no tienen una letra de cada (D, I, S, C). Algunos manuales usan una letra repetida o ninguna a propósito.\n\n¿Guardar igual?`)) return;
+  const mezcla = zav.map((g, i) => (g.every(x => VALORES_ZAVIC.includes(x)) || g.every(x => INTERESES_ZAVIC.includes(x))) ? 0 : i + 1).filter(Boolean);
+  if(mezcla.length && !confirm(`En el Zavic, las situaciones ${mezcla.join(', ')} mezclan valores e intereses. ¿Guardar igual?`)) return;
+  c.disc = disc.map(g => g.join('')); c.zavic = zav.map(g => g.join(''));
+  c.discRevisada = document.getElementById('evk_discOk').checked ? (c.discRevisada || todayISO()) : '';
+  c.zavicRevisada = document.getElementById('evk_zavicOk').checked ? (c.zavicRevisada || todayISO()) : '';
+  if(await evlGuardar()){ document.getElementById('evlForm').innerHTML = ''; if(typeof showToast === 'function') showToast('Claves guardadas'); }
+}
+
+/* ---- El informe psicolaboral completo ----
+   Se llena con lo que ya respondió (Wartegg, DISC y Zavic salen solos),
+   lo que se corrige a mano (Raven, el juicio de cada campo del Wartegg,
+   el patrón DISC) y la conclusión. Sale con el logo del centro y el de la
+   empresa que lo encarga, para imprimir, PDF o Word. */
+let evlInfId = '', evlInfResp = [];
+async function evlInformeCompleto(id){
+  const ev = evlData().evaluados.find(x => x.id === id); if(!ev) return;
+  evlInfId = id; evlInfResp = [];
+  {
+    // Sin servidor (archivo abierto con doble clic) el pedido falla y se sigue sin respuestas.
+    try{
+      const r = await fetch('api/index.php?accion=laboral_respuestas&uid=' + encodeURIComponent(id), {credentials: 'same-origin'});
+      const j = await r.json(); if(r.ok && j.ok) evlInfResp = j.respuestas || [];
+    }catch(e){}
+  }
+  const inf = ev.informe = ev.informe || {};
+  const w = evlInfResp.find(x => x.tipo === 'wartegg'), dsc = evlInfResp.find(x => x.tipo === 'disc'), zv = evlInfResp.find(x => x.tipo === 'zavic');
+  if(zv) inf.zavic = evlPuntajeZavic(zv.respuestas || {});
+  if(dsc){ inf.disc = evlPuntajeDisc(dsc.respuestas || {}); }
+  if(w){
+    const c = (w.respuestas || {}).cuadros || [], pf = (w.respuestas || {}).preferencias || {};
+    inf.wSecuencia = c.map((q, i) => ({i: i + 1, o: q.orden})).filter(q => q.o).sort((a, b) => a.o - b.o).map(q => 'C' + q.i).join(' ');
+    inf.wPref = {masGusto: pf.masGusto, menosGusto: pf.menosGusto, masFacil: pf.masFacil, masDificil: pf.masDificil};
+  }
+  if(!Array.isArray(inf.wCampos) || inf.wCampos.length !== 8) inf.wCampos = Array.from({length: 8}, () => ({juicio: 'Adecuado', constitucional: 'I'}));
+  if(!inf.profesionalId) inf.profesionalId = ev.professionalId || ((DB.professionals || [])[0] || {}).id || '';
+  if(!inf.puesto) inf.puesto = ev.postula || ev.puesto || '';
+  if(!inf.conclusion) inf.conclusion = 'APTO';
+  const tiene = n => (ev.pruebas || []).some(p => new RegExp(n, 'i').test(p.nombre));
+  if(inf.usarRaven === undefined) inf.usarRaven = tiene('raven');
+  let m = document.getElementById('evlInfModal');
+  if(!m){ m = document.createElement('div'); m.id = 'evlInfModal'; document.body.appendChild(m); }
+  m.className = 'modalOverlay open';
+  evlPintarInforme();
+}
+function evlPintarInforme(){
+  const ev = evlData().evaluados.find(x => x.id === evlInfId); if(!ev) return;
+  const inf = ev.informe, m = document.getElementById('evlInfModal'), pats = evlPatrones();
+  const pat = pats[inf.patron] || {};
+  const z = inf.zavic || {}, dz = inf.disc;
+  const opts = (ops, v) => ops.map(o => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('');
+  const profs = (DB.professionals || []).map(p => `<option value="${p.id}"${p.id === inf.profesionalId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+  m.innerHTML = `<div class="receiptCard" style="max-width:920px;width:96vw"><div style="padding:18px 20px">
+    <h2 style="margin-top:0">📄 Informe psicolaboral · ${esc(ev.nombre)}</h2>
+    <p class="hint">Lo que respondió por enlace ya está puesto. Completa lo que se corrige a mano y la conclusión; luego «Ver e imprimir» o «Word». Lo escrito se guarda con el evaluado.</p>
+    <div class="formgrid">
+      <div class="field"><label>Puesto al que postula / puesto</label><input id="ei_puesto" value="${esc(inf.puesto || '')}"></div>
+      <div class="field"><label>Estado civil</label><select id="ei_civil">${opts(['', 'Soltero(a)', 'Casado(a)', 'Conviviente', 'Divorciado(a)', 'Viudo(a)'], inf.civil || '')}</select></div>
+      <div class="field"><label>Profesión u ocupación</label><input id="ei_profesion" value="${esc(inf.profesion || ev.puesto || '')}"></div>
+      <div class="field"><label>Fecha de ingreso (si ya trabaja)</label><input id="ei_ingreso" value="${esc(inf.ingreso || '')}" placeholder="Ej.: 2026"></div>
+    </div>
+    <h3>I. Raven <label style="display:inline-flex;gap:4px;font-size:13px;font-weight:400"><input type="checkbox" id="ei_usarRaven" ${inf.usarRaven ? 'checked' : ''} style="width:auto"> incluir</label></h3>
+    <div class="formgrid">
+      <div class="field"><label>Puntaje</label><input id="ei_ravenP" value="${esc(inf.ravenP || '')}"></div>
+      <div class="field"><label>Escala</label><input id="ei_ravenEsc" value="${esc(inf.ravenEsc || '')}" placeholder="Ej.: 0-15, 0-60"></div>
+      <div class="field"><label>Categoría</label><select id="ei_ravenCat">${opts([''].concat(CATEGORIAS_RAVEN), inf.ravenCat || '')}</select></div>
+    </div>
+    <h3>II. Zavic ${z.M !== undefined ? '<span class="hint">(de lo que respondió)</span>' : '<span class="hint">(escríbelo si lo aplicaste en papel)</span>'}</h3>
+    ${evlAvisoClave('zavic') && z.M !== undefined ? evlAvisoClave('zavic') : ''}
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">${Object.keys(DIM_ZAVIC).map(k => `<div class="field"><label>${DIM_ZAVIC[k]}</label><input type="number" class="ei_z" data-k="${k}" value="${z[k] ?? ''}"></div>`).join('')}</div>
+    <h3>III. DISC</h3>
+    ${dz ? `<p class="hint">Diferencia: ${Object.keys(DIM_DISC).map(k => `${k} ${dz.dif[k] > 0 ? '+' : ''}${dz.dif[k]}`).join(' · ')} — lo más alto: <b>${dz.altos.map(k => DIM_DISC[k]).join(', ') || '—'}</b></p>${evlAvisoClave('disc')}` : '<p class="hint">No respondió el DISC por enlace: elige el patrón según tu corrección.</p>'}
+    <div class="formgrid"><div class="field"><label>Patrón</label><select id="ei_patron" onchange="evlLeerInforme(); evlPintarInforme()">${opts([''].concat(PATRONES_DISC), inf.patron || '')}</select></div></div>
+    ${inf.patron ? `<p class="hint">${Object.keys(pat).length ? 'La descripción de este patrón quedó guardada y se reutiliza en el próximo informe; lo que cambies aquí también.' : 'Primera vez con este patrón: escribe su descripción desde tu manual y quedará guardada para los próximos.'}</p>
+      <div class="formgrid">${CAMPOS_PATRON.map(([k, t]) => `<div class="field"><label>${t}</label><input class="ei_pat" data-k="${k}" value="${esc(pat[k] || '')}"></div>`).join('')}</div>
+      <div class="field"><label>Descripción del patrón</label><textarea class="ei_pat" data-k="texto" rows="4">${esc(pat.texto || '')}</textarea></div>` : ''}
+    <h3>IV. Wartegg</h3>
+    <div class="tableWrap"><table style="font-size:13px"><thead><tr><th>Campo</th><th>Área</th><th>Resultado</th><th>Constitucional</th></tr></thead><tbody>
+      ${CAMPOS_WARTEGG.map(([a, b], i) => `<tr><td>C${i + 1}</td><td>${esc(a)}<br><span class="hint">${esc(b)}</span></td>
+        <td><select class="ei_wj" data-i="${i}" style="width:auto">${opts(['Adecuado', 'Inadecuado'], inf.wCampos[i].juicio)}</select></td>
+        <td><input class="ei_wc" data-i="${i}" value="${esc(inf.wCampos[i].constitucional || '')}" style="width:60px"></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="formgrid">
+      <div class="field"><label>Secuencia</label><input id="ei_wSec" value="${esc(inf.wSecuencia || '')}" placeholder="C1 C2 C3 …"></div>
+      ${['masGusto', 'menosGusto', 'masFacil', 'masDificil'].map((k, j) => `<div class="field"><label>${['Gustó +', 'Gustó −', 'Fácil +', 'Fácil −'][j]}</label><select class="ei_wp" data-k="${k}">${['', 1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}"${String((inf.wPref || {})[k] || '') === String(n) ? ' selected' : ''}>${n ? 'C' + n : '—'}</option>`).join('')}</select></div>`).join('')}
+    </div>
+    <h3>V. Resultados cualitativos y conclusión</h3>
+    <button class="btn small secondary" onclick="evlLeerInforme(); evlRedactar(); evlPintarInforme()">✍ Redactar un borrador con los resultados</button>
+    <div class="field"><textarea id="ei_texto" rows="12" style="margin-top:6px">${esc(inf.texto || '')}</textarea></div>
+    <div class="formgrid">
+      <div class="field"><label>Conclusión</label><select id="ei_conclusion">${opts(CONCLUSIONES_LABORAL, inf.conclusion)}</select></div>
+      <div class="field"><label>Firma</label><select id="ei_prof">${profs}</select></div>
+      <div class="field"><label>Cargo bajo la firma</label><input id="ei_cargo" value="${esc(inf.cargo || 'Psicóloga')}"></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+      <button class="btn" onclick="evlGuardarInforme(true)">🖨 Ver e imprimir / PDF</button>
+      <button class="btn secondary" onclick="evlGuardarInforme(false).then(ok => ok && evlInformeWord())">⬇ Word</button>
+      <button class="btn secondary" onclick="evlGuardarInforme(false).then(ok => ok && showToast && showToast('Informe guardado'))">Guardar</button>
+      <button class="btn secondary" onclick="document.getElementById('evlInfModal').classList.remove('open')">Cerrar</button>
+    </div></div></div>`;
+}
+function evlLeerInforme(){
+  const ev = evlData().evaluados.find(x => x.id === evlInfId); if(!ev) return;
+  const inf = ev.informe, v = id => { const el = document.getElementById(id); return el ? el.value.trim() : undefined; };
+  for(const [k, id] of [['puesto', 'ei_puesto'], ['civil', 'ei_civil'], ['profesion', 'ei_profesion'], ['ingreso', 'ei_ingreso'], ['ravenP', 'ei_ravenP'],
+    ['ravenEsc', 'ei_ravenEsc'], ['ravenCat', 'ei_ravenCat'], ['patron', 'ei_patron'], ['wSecuencia', 'ei_wSec'], ['texto', 'ei_texto'],
+    ['conclusion', 'ei_conclusion'], ['profesionalId', 'ei_prof'], ['cargo', 'ei_cargo']]){ const x = v(id); if(x !== undefined) inf[k] = x; }
+  const ur = document.getElementById('ei_usarRaven'); if(ur) inf.usarRaven = ur.checked;
+  const z = {}; let alguno = false;
+  document.querySelectorAll('#evlInfModal .ei_z').forEach(i => { if(i.value !== ''){ z[i.dataset.k] = Number(i.value); alguno = true; } });
+  inf.zavic = alguno ? z : (inf.zavic || {});
+  document.querySelectorAll('#evlInfModal .ei_wj').forEach(s => inf.wCampos[s.dataset.i].juicio = s.value);
+  document.querySelectorAll('#evlInfModal .ei_wc').forEach(s => inf.wCampos[s.dataset.i].constitucional = s.value.trim());
+  inf.wPref = inf.wPref || {};
+  document.querySelectorAll('#evlInfModal .ei_wp').forEach(s => inf.wPref[s.dataset.k] = s.value ? Number(s.value) : 0);
+  // La descripción del patrón se guarda en la biblioteca: sirve al próximo.
+  const pats = evlPatrones(), campos = document.querySelectorAll('#evlInfModal .ei_pat');
+  if(inf.patron && campos.length){
+    const p = pats[inf.patron] = pats[inf.patron] || {};
+    campos.forEach(c => p[c.dataset.k] = c.value.trim());
+  }
+}
+async function evlGuardarInforme(abrir){
+  evlLeerInforme();
+  const ev = evlData().evaluados.find(x => x.id === evlInfId); if(!ev) return false;
+  if(!(await evlGuardar())) return false;
+  if(abrir){
+    const w = window.open('', '_blank');
+    if(!w){ alert('El navegador bloqueó la ventana. Permite las ventanas emergentes para este sitio.'); return true; }
+    w.document.open(); w.document.write(evlHtmlInforme(ev, true)); w.document.close();
+  }
+  return true;
+}
+function evlInformeWord(){
+  const ev = evlData().evaluados.find(x => x.id === evlInfId); if(!ev) return;
+  const blob = new Blob(['\ufeff', evlHtmlInforme(ev, false)], {type: 'application/msword'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = `Informe psicolaboral - ${ev.nombre}.doc`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* Un borrador con las cifras ya escritas: la psicóloga lo corrige, no
+   empieza de una hoja en blanco. Las frases son de lectura general; el
+   juicio clínico sigue siendo de quien firma. */
+function listaConY(a){ return a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : (a[0] || ''); }
+function evlRedactar(){
+  const ev = evlData().evaluados.find(x => x.id === evlInfId); if(!ev) return;
+  const inf = ev.informe, n = ev.nombre, pz = [];
+  const texRaven = {'Superior': 'recursos sobresalientes para el razonamiento lógico, el análisis y la resolución de problemas nuevos',
+    'Superior al término medio': 'recursos favorables para el razonamiento lógico, la identificación de relaciones entre elementos y el análisis de información',
+    'Término medio': 'recursos adecuados para el razonamiento y el aprendizaje de tareas propias del puesto',
+    'Inferior al término medio': 'que podría requerir más tiempo y apoyo para el aprendizaje de tareas nuevas y el análisis de información compleja',
+    'Deficiente': 'dificultades marcadas en el razonamiento abstracto, que conviene considerar según las exigencias del puesto'};
+  pz.push(`Durante el proceso de evaluación, ${n} participó en la aplicación de pruebas psicológicas orientadas a explorar sus capacidades intelectuales, valores, intereses y características personales relacionadas con el ámbito laboral.`);
+  if(inf.usarRaven && inf.ravenCat) pz.push(`En el área intelectual, de acuerdo con el Test de Matrices Progresivas de Raven, presenta un nivel intelectual ${inf.ravenCat}${inf.ravenP ? `, con una puntuación de ${inf.ravenP}` : ''}. Este resultado sugiere ${texRaven[inf.ravenCat] || 'recursos que conviene contrastar con las exigencias del puesto'}.`);
+  const malos = inf.wCampos.map((c, i) => c.juicio === 'Inadecuado' ? i : -1).filter(i => i >= 0);
+  const pf = inf.wPref || {}, area = i => CAMPOS_WARTEGG[i - 1] ? CAMPOS_WARTEGG[i - 1][0].toLowerCase() : '';
+  pz.push(`En el área de personalidad, a través del Test de Wartegg, ${malos.length <= 2 ? 'muestra un perfil predominantemente adaptativo y estable' : 'muestra un perfil con varios aspectos por fortalecer'}: de los ocho campos evaluados, ${8 - malos.length} ${8 - malos.length === 1 ? 'resulta adecuado' : 'resultan adecuados'}`
+    + (malos.length ? `, mientras que ${malos.length === 1 ? 'el campo' : 'los campos'} ${malos.map(i => i + 1).join(', ')} (${[...new Set(malos.map(i => CAMPOS_WARTEGG[i][0].toLowerCase()))].join('; ')}) ${malos.length === 1 ? 'presenta' : 'presentan'} una clasificación inadecuada, por lo que se sugiere profundizar en esos aspectos.` : '.')
+    + (pf.masGusto ? ` En cuanto a sus preferencias, eligió el campo ${pf.masGusto} (${area(pf.masGusto)}) como el de mayor agrado${pf.masFacil ? ` y el campo ${pf.masFacil} (${area(pf.masFacil)}) como el más fácil` : ''}${pf.menosGusto ? `; el campo ${pf.menosGusto} (${area(pf.menosGusto)}) fue el de menor agrado` : ''}${pf.masDificil ? ` y el campo ${pf.masDificil} (${area(pf.masDificil)}) el de mayor dificultad` : ''}.` : ''));
+  const z = inf.zavic || {};
+  if(Object.keys(z).length){
+    const ord = Object.keys(DIM_ZAVIC).filter(k => z[k] !== undefined).sort((a, b) => z[b] - z[a]);
+    pz.push(`En cuanto a los valores e intereses evaluados mediante el Test de Zavic, se observan puntuaciones más elevadas en las dimensiones ${listaConY(ord.slice(0, 3).map(k => `${DIM_ZAVIC[k].toLowerCase()} (${z[k]})`))}. Asimismo, obtiene ${listaConY(ord.slice(3).map(k => `${z[k]} en ${DIM_ZAVIC[k].toLowerCase()}`))}.`
+      + (z.C !== undefined && z.I !== undefined ? (z.C <= 20 && z.I <= 20 ? ` Las dimensiones corrupto (${z.C}) e indiferencia (${z.I}) se ubican en niveles bajos, lo que es favorable.` : ` Conviene tener en cuenta las dimensiones corrupto (${z.C}) e indiferencia (${z.I}) en la decisión.`) : ''));
+  }
+  const p = evlPatrones()[inf.patron] || {};
+  if(inf.patron) pz.push(`En el área laboral, los resultados de la evaluación DISC corresponden al Patrón ${inf.patron}${p.emociones ? ': ' + p.emociones.charAt(0).toLowerCase() + p.emociones.slice(1).replace(/\.$/, '') : ''}${p.valor ? `. Su aporte a la organización: ${p.valor.charAt(0).toLowerCase() + p.valor.slice(1).replace(/\.$/, '')}` : ''}.`
+    + (p.presion || p.eficaz ? ` Como aspectos a considerar, bajo presión ${(p.presion || '').charAt(0).toLowerCase() + (p.presion || '').slice(1).replace(/\.$/, '')}${p.eficaz ? `; sería más eficaz si ${p.eficaz.charAt(0).toLowerCase() + p.eficaz.slice(1).replace(/\.$/, '')}` : ''}.` : ''));
+  pz.push(`Finalmente, considerando los resultados obtenidos en las diferentes evaluaciones psicológicas, se concluye que ${n} se encuentra ${inf.conclusion || 'APTO'} para desempeñar el puesto de ${(inf.puesto || '').toUpperCase() || '…'}.`);
+  inf.texto = pz.join('\n\n');
+}
+
+function evlHtmlInforme(ev, paraImprimir){
+  const inf = ev.informe || {}, emp = evlEmpresaDe(ev.empresaId), ci = DB.centerInfo || DEFAULT_CENTER_INFO;
+  const centro = ci.nombreComercial || ci.name || 'Centro Psicológico', razon = ci.razon_social || ci.name || centro;
+  const prof = (DB.professionals || []).find(p => p.id === inf.profesionalId) || {};
+  const P = '#24546C', ORO = '#D8A854', AGUA = '#3C6C78', MAG = '#C078A8';
+  const hoy = new Date(), mes = `${MESES[hoy.getMonth()].toUpperCase()} ${hoy.getFullYear()}`;
+  const logoEmp = emp.logo ? `<img src="${emp.logo}" style="max-height:${paraImprimir ? 52 : 40}px;max-width:150px">` : `<b style="color:${P}">${esc(emp.nombre)}</b>`;
+  const td = 'border:1px solid #c9d3da;padding:6px 8px;font-size:11pt;vertical-align:top';
+  const th = `border:1px solid #c9d3da;padding:6px 8px;font-size:10pt;background:${P};color:#fff;text-align:center`;
+  const titulo = (num, t, color) => `<h2 style="font-size:14pt;color:${color};border-left:6px solid ${color};padding-left:10px;margin:22pt 0 10pt">${num ? num + '. ' : ''}${t}</h2>`;
+  const nota = (t, d) => `<table style="width:100%;margin-top:10pt;border-collapse:collapse"><tr><td style="width:8px;background:${ORO}"></td><td style="background:#faf6ec;padding:8px 10px;font-size:10pt"><b>${t}:</b> ${d}</td></tr></table>`;
+  const salto = '<div style="page-break-before:always"></div>';
+  const edad = evlEdad(ev.nacimiento);
+  const filaDato = (k, v) => v ? `<tr><td style="padding:7px 0;width:38%;font-weight:700;color:${P}">${k}</td><td style="padding:7px 0">: ${esc(v)}</td></tr>` : '';
+  const pruebas = [];
+  if(inf.usarRaven && inf.ravenCat) pruebas.push('Raven');
+  if(inf.zavic && Object.keys(inf.zavic).length) pruebas.push('Zavic');
+  if(inf.patron) pruebas.push('DISC');
+  if((inf.wCampos || []).length) pruebas.push('Wartegg');
+  const romano = ['I', 'II', 'III', 'IV', 'V', 'VI']; let r = 0;
+  const z = inf.zavic || {}, pat = evlPatrones()[inf.patron] || {};
+  const sinRevisar = [];
+  if(pruebas.includes('Zavic') && !evlClaves().zavicRevisada) sinRevisar.push('Zavic');
+  if(pruebas.includes('DISC') && inf.disc && !evlClaves().discRevisada) sinRevisar.push('DISC');
+  const colorConcl = inf.conclusion === 'APTO' ? '#2f855a' : inf.conclusion === 'NO APTO' ? '#a3381f' : '#b7791f';
+
+  const portada = `<div style="text-align:center;padding-top:30pt">
+      <img src="${CENTER_LOGO_DATA_URL}" style="width:150px;height:150px">
+      <p style="font-size:20pt;font-weight:700;color:${P};margin:16pt 0 10pt">Presenta:</p>
+      <table style="width:100%;border-collapse:collapse"><tr><td style="background:${P};color:#fff;text-align:center;padding:26pt 10pt;font-size:24pt;font-weight:700;letter-spacing:.5pt">INFORME DE EVALUACIÓN<br>PSICOLABORAL</td></tr>
+        <tr><td style="background:${ORO};height:6px"></td></tr></table>
+      <p style="font-size:12pt;font-weight:700;color:${AGUA};margin:34pt 0 10pt;letter-spacing:2pt">CLIENTE</p>
+      <div style="margin:0 auto 10pt">${emp.logo ? `<img src="${emp.logo}" style="max-height:110px;max-width:360px">` : `<span style="font-size:22pt;font-weight:700;color:${P}">${esc(emp.nombre)}</span>`}</div>
+      ${(emp.razonSocial && emp.razonSocial !== emp.nombre) || emp.ruc ? `<p style="font-size:12pt;margin:4pt 0">${esc(emp.razonSocial || emp.nombre)}${emp.ruc ? ` · RUC ${esc(emp.ruc)}` : ''}</p>` : ''}
+      <p style="font-size:13pt;font-weight:700;color:${P};margin-top:40pt">${mes}</p></div>`;
+  const presentacion = `${titulo('', 'Presentación', P)}
+    <p style="text-align:justify;line-height:1.6"><b style="color:${P}">${esc(razon.toUpperCase())}</b> expone a continuación, en términos generales, los principales lineamientos y alcances del proceso de evaluación psicolaboral solicitado por la empresa <b>${esc((emp.razonSocial || emp.nombre).toUpperCase())}</b>.</p>
+    <p style="text-align:justify;line-height:1.6">El proceso comprendió una entrevista y la aplicación de ${pruebas.length ? `${pruebas.length === 1 ? 'una prueba psicológica' : pruebas.length + ' pruebas psicológicas'} (${pruebas.join(', ')})` : 'pruebas psicológicas'}, concentradas en la capacidad intelectual, los valores e intereses, el estilo de comportamiento y los rasgos de personalidad, con el propósito de identificar el potencial y la adaptabilidad de la persona evaluada para desempeñarse en el puesto e integrarse a la cultura de la empresa.</p>
+    <p style="text-align:justify;line-height:1.6">Finalmente, el proceso ha producido el siguiente informe para conocimiento de la empresa.</p>
+    ${titulo('', 'Persona evaluada', P)}
+    <table style="width:100%;border-collapse:collapse;font-size:11pt">
+      ${filaDato('Nombres y apellidos', ev.nombre)}${filaDato('Edad', edad !== '' ? edad + ' años' : '')}${filaDato('Fecha de nacimiento', ev.nacimiento ? ev.nacimiento.split('-').reverse().join('-') : '')}
+      ${filaDato('DNI', ev.dni)}${filaDato('Estado civil', inf.civil)}${filaDato('Grado de instrucción', ev.grado)}${filaDato('Profesión u ocupación', inf.profesion)}
+      ${filaDato('Puesto', inf.puesto)}${filaDato('Fecha de ingreso', inf.ingreso)}${filaDato('Fecha de evaluación', ev.fecha ? fmtFechaCorta(ev.fecha) : '')}${filaDato('Modalidad', ev.modalidad)}
+    </table>`;
+  let res = `${titulo('', 'Resultados de la evaluación del perfil de puesto', P)}`;
+  if(inf.usarRaven && inf.ravenCat){
+    res += `${titulo(romano[r++], 'Inteligencia general', P)}
+      <table style="width:100%;border-collapse:collapse"><tr><th style="${th}">Nombres y apellidos</th><th style="${th}">Edad</th><th style="${th}">Capacidad intelectual (Raven)${inf.ravenEsc ? '<br>' + esc(inf.ravenEsc) : ''}</th><th style="${th}">Puntaje</th><th style="${th}">Grado de instrucción</th></tr>
+      <tr><td style="${td}">${esc(ev.nombre)}</td><td style="${td};text-align:center">${edad !== '' ? edad + ' años' : ''}</td><td style="${td};text-align:center;font-weight:700">${esc(inf.ravenCat.toUpperCase())}</td><td style="${td};text-align:center">${esc(inf.ravenP || '')}</td><td style="${td};text-align:center">${esc(ev.grado || '')}</td></tr></table>
+      ${nota('Test de Matrices Progresivas de Raven', 'evaluación de la capacidad intelectual y la habilidad mental general, por medio de la comparación de formas y el razonamiento por analogías.')}`;
+  }
+  if(Object.keys(z).length){
+    const tv = VALORES_ZAVIC.reduce((s, k) => s + (z[k] || 0), 0), ti = INTERESES_ZAVIC.reduce((s, k) => s + (z[k] || 0), 0);
+    res += `${titulo(romano[r++], 'Valores e intereses', AGUA)}
+      <table style="width:100%;border-collapse:collapse;text-align:center"><tr><th style="${th}" colspan="4">VALORES</th><th style="${th};background:${AGUA}" colspan="4">INTERESES</th></tr>
+      <tr>${Object.keys(DIM_ZAVIC).map((k, i) => `<td style="${td};font-size:9pt;font-weight:700;background:${i < 4 ? '#e7eef2' : '#e5f0f0'}">${DIM_ZAVIC[k].toUpperCase()}</td>`).join('')}</tr>
+      <tr>${Object.keys(DIM_ZAVIC).map(k => `<td style="${td};text-align:center;font-size:13pt;font-weight:700">${z[k] ?? ''}</td>`).join('')}</tr>
+      <tr><td style="${td};text-align:right" colspan="4">Total valores: <b>${tv}</b></td><td style="${td};text-align:right" colspan="4">Total intereses: <b>${ti}</b></td></tr></table>
+      <table style="width:100%;margin-top:10pt"><tr><td style="width:50%;vertical-align:top;padding-right:8px">${evlBarras(VALORES_ZAVIC.map(k => [DIM_ZAVIC[k], z[k] || 0]), 40, P)}</td>
+        <td style="width:50%;vertical-align:top">${evlBarras(INTERESES_ZAVIC.map(k => [DIM_ZAVIC[k], z[k] || 0]), 40, AGUA)}</td></tr></table>
+      ${nota('Test de Zavic', 'evalúa los valores (moral, legalidad, indiferencia, corrupción) y los intereses (económico, político, social, religioso) que orientan la conducta de la persona en el trabajo.')}`;
+  }
+  if(inf.patron){
+    const dz = inf.disc;
+    res += `${titulo(romano[r++], 'Estilo de comportamiento (DISC)', MAG)}
+      <p style="text-align:center;font-size:15pt;font-weight:700;color:${MAG};margin:4pt 0 10pt">Patrón ${esc(inf.patron)}</p>
+      ${dz ? `<table style="width:70%;margin:0 auto 10pt">${''}<tr><td>${evlBarras(Object.keys(DIM_DISC).map(k => [DIM_DISC[k], dz.dif[k]]), Math.max(4, ...Object.values(dz.dif).map(Math.abs)), MAG)}</td></tr></table>` : ''}
+      <table style="width:100%;border-collapse:collapse">${CAMPOS_PATRON.filter(([k]) => pat[k]).map(([k, t]) => `<tr><td style="${td};width:34%;font-weight:700;color:${P};background:#f6f2f7">${t}</td><td style="${td}">${esc(pat[k])}</td></tr>`).join('')}</table>
+      ${pat.texto ? pat.texto.split(/\n\s*\n/).map(p => `<p style="text-align:justify;line-height:1.55">${esc(p)}</p>`).join('') : ''}
+      ${nota('DISC', 'describe el estilo de comportamiento de la persona en el trabajo: cómo enfrenta los retos (Dominancia), cómo se relaciona e influye (Influencia), su ritmo y constancia (Estabilidad) y su apego a normas y procedimientos (Cumplimiento).')}`;
+  }
+  if((inf.wCampos || []).length){
+    const pf = inf.wPref || {};
+    res += `${titulo(romano[r++], 'Rasgos de personalidad (Wartegg)', ORO)}
+      <table style="width:100%;border-collapse:collapse"><tr><th style="${th}">Área</th><th style="${th}">Qué explora</th><th style="${th}">Campo</th><th style="${th}">Resultado</th></tr>
+      ${CAMPOS_WARTEGG.map(([a, b], i) => `<tr><td style="${td}">${esc(a)}</td><td style="${td}">${esc(b)}</td><td style="${td};text-align:center;white-space:nowrap">Campo ${i + 1}</td>
+        <td style="${td};text-align:center;font-weight:700;color:${inf.wCampos[i].juicio === 'Inadecuado' ? '#a3381f' : '#2f855a'}">${esc(inf.wCampos[i].juicio)}</td></tr>`).join('')}</table>
+      <table style="width:100%;border-collapse:collapse;margin-top:8pt">
+        <tr><td style="${td};width:26%;font-weight:700;background:#e7eef2">Constitucional</td><td style="${td}" colspan="4">${inf.wCampos.map((c, i) => `C${i + 1}=${esc(c.constitucional || '')}`).join('&nbsp; ')}</td></tr>
+        <tr><td style="${td};font-weight:700;background:#e7eef2">Secuencia</td><td style="${td}" colspan="4">${esc(inf.wSecuencia || '')}</td></tr>
+        <tr><td style="${td};font-weight:700;background:#e7eef2">Preferidos / aplazados</td><td style="${td}">Gustó +: ${pf.masGusto ? 'C' + pf.masGusto : '—'}</td><td style="${td}">Gustó −: ${pf.menosGusto ? 'C' + pf.menosGusto : '—'}</td><td style="${td}">Fácil +: ${pf.masFacil ? 'C' + pf.masFacil : '—'}</td><td style="${td}">Fácil −: ${pf.masDificil ? 'C' + pf.masDificil : '—'}</td></tr></table>
+      ${nota('Test de Wartegg', 'evaluación proyectiva que permite conocer aspectos de la personalidad del candidato: su posición frente al mundo, las relaciones interpersonales, los estados de ánimo y sus preferencias.')}`;
+  }
+  const cual = `${sinRevisar.length ? `<p style="font-size:9.5pt;color:#a3381f;border:1px solid #a3381f;padding:6px 8px;margin:10pt 0 0">BORRADOR: la clave de corrección del ${sinRevisar.join(' y del ')} no está revisada. Revísala en el panel antes de entregar este informe.</p>` : ''}${titulo(romano[r++], 'Resultados cualitativos', P)}
+    ${String(inf.texto || '').split(/\n\s*\n/).filter(Boolean).map(p => `<p style="text-align:justify;line-height:1.6">${esc(p.trim())}</p>`).join('')}
+    <table style="width:100%;border-collapse:collapse;margin:16pt 0"><tr><td style="border:2px solid ${colorConcl};padding:12px;text-align:center;font-size:13pt">
+      Conclusión: <b style="color:${colorConcl}">${esc(inf.conclusion || '')}</b>${inf.puesto ? ` para el puesto de <b>${esc(inf.puesto.toUpperCase())}</b>` : ''}</td></tr></table>
+    <div style="text-align:center;margin-top:50pt">
+      <div style="border-top:1px solid #333;width:260px;margin:0 auto;padding-top:4pt"></div>
+      <b>${esc((prof.name || '').toUpperCase())}</b><br>${esc(inf.cargo || 'Psicóloga')}${prof.colegiatura ? `<br>C.Ps.P. N° ${esc(prof.colegiatura)}` : ''}</div>
+`;
+  const cab = `<table style="width:100%;border-collapse:collapse;border-bottom:2px solid ${P}"><tr>
+      <td style="width:60px;padding:4px 0"><img src="${CENTER_LOGO_DATA_URL}" style="width:${paraImprimir ? 46 : 40}px;height:${paraImprimir ? 46 : 40}px"></td>
+      <td style="text-align:center;font-size:9.5pt;color:${AGUA}">Servicio de Consultoría · Evaluación psicolaboral<br><b style="color:${P}">${esc(centro)}</b></td>
+      <td style="width:150px;text-align:right">${logoEmp}</td></tr></table>`;
+  const pie = `<div style="border-top:1px solid #c9d3da;font-size:8.5pt;color:#777;text-align:center;padding-top:4pt">Documento confidencial · ${esc(razon)}${ci.ruc ? ' · RUC ' + esc(ci.ruc) : ''} · ${esc(ev.nombre)}</div>`;
+  const cuerpo = `${presentacion}${salto}${res}${salto}${cual}`;
+  const estilos = `body{font-family:Arial,Helvetica,sans-serif;color:#222;font-size:11pt;margin:0}
+    @page{size:A4;margin:14mm 16mm}
+    .barra{position:sticky;top:0;background:#24546C;color:#fff;padding:10px;text-align:center;font-family:system-ui}
+    .barra button{font:inherit;padding:8px 16px;border-radius:8px;border:0;margin:0 4px;cursor:pointer}
+    @media print{.barra{display:none}}
+    table.marco{width:100%;border-collapse:collapse} table.marco > thead > tr > td, table.marco > tfoot > tr > td{padding:0}
+    .hoja{max-width:180mm;margin:0 auto}`;
+  if(!paraImprimir){
+    // Word: portada y cuerpo; el encabezado va como tabla al inicio de cada sección.
+    return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Informe psicolaboral</title>
+      <style>@page{size:21cm 29.7cm;margin:2cm 2cm} body{font-family:Arial;font-size:11pt}</style></head><body>
+      ${portada}<br style="page-break-before:always" clear="all">${cab}${presentacion}<br style="page-break-before:always" clear="all">${cab}${res}<br style="page-break-before:always" clear="all">${cab}${cual}${pie}<\/body><\/html>`;
+  }
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Informe psicolaboral - ${esc(ev.nombre)}</title><style>${estilos}</style></head><body>
+    <div class="barra">Informe de ${esc(ev.nombre)} · <button onclick="print()">🖨 Imprimir o guardar en PDF</button><button onclick="close()">Cerrar</button></div>
+    <div class="hoja">${portada}</div>
+    <div class="hoja" style="page-break-before:always"><table class="marco"><thead><tr><td>${cab}<div style="height:8pt"></div></td></tr></thead>
+      <tfoot><tr><td><div style="height:6pt"></div>${pie}</td></tr></tfoot><tbody><tr><td>${cuerpo}</td></tr></tbody></table></div>
+  <\/body><\/html>`;
+}
+
+/* ---- Cobro por evaluado ----
+   La empresa puede pagar el grupo entero o ir pagando de uno en uno a
+   medida que se le entregan. Cada cobro dice a quiénes cubre; los cobros
+   anteriores a esto (sin lista) se reparten entre los más antiguos. */
+function evlPagados(empId){
+  const d = evlData(), pagados = new Set();
+  const evs = d.evaluados.filter(e => e.empresaId === empId).sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+  d.cobros.filter(c => c.empresaId === empId && Array.isArray(c.evaluados)).forEach(c => c.evaluados.forEach(id => pagados.add(id)));
+  let suelto = d.cobros.filter(c => c.empresaId === empId && !Array.isArray(c.evaluados)).reduce((s, c) => s + Number(c.monto || 0), 0);
+  for(const e of evs){
+    if(pagados.has(e.id)) continue;
+    const pr = Number(e.precio || 0);
+    if(suelto >= pr && pr > 0){ pagados.add(e.id); suelto -= pr; }
+  }
+  return pagados;
+}
+function evlEstaPagado(ev){ return evlPagados(ev.empresaId).has(ev.id); }
+function evlResumenCobro(){
+  const d = evlData();
+  const filas = d.empresas.map(emp => {
+    const evs = d.evaluados.filter(e => e.empresaId === emp.id); if(!evs.length) return '';
+    const pag = evlPagados(emp.id), c = evlCuentaDeEmpresa(emp.id);
+    const pend = evs.filter(e => !pag.has(e.id));
+    return `<tr><td><b>${esc(emp.nombre)}</b></td><td style="text-align:center">${evs.length}</td><td style="text-align:center">${evs.length - pend.length}</td>
+      <td style="text-align:center">${pend.length}</td><td>${fmtMoney(c.total)}</td><td>${fmtMoney(c.cobrado)}</td>
+      <td style="font-weight:700;color:${c.saldo ? 'var(--alert)' : 'var(--ok)'}">${fmtMoney(c.saldo)}</td>
+      <td>${pend.length ? `<button class="btn small" onclick="evlEmpresa='${emp.id}'; evlCobroForm()">💰 Cobrar</button>` : '✓'}</td></tr>`;
+  }).join('');
+  return filas ? `<div class="tableWrap"><table><thead><tr><th>Empresa</th><th>Evaluados</th><th>Pagados</th><th>Por pagar</th><th>Total</th><th>Cobrado</th><th>Saldo</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>` : '';
+}
+
 function viewAgenda(){
   if(!agendaFecha) agendaFecha = todayISO();
   const mia = miFichaDeProfesional();
@@ -23172,6 +24400,7 @@ function viewAlertas(){
     ${bloqueDePedidosDeClave()}
     ${bloqueDeOtroConsultorio()}
     ${bloqueDeSillas()}
+    ${typeof bloqueDeLaborales === 'function' ? bloqueDeLaborales() : ''}
     ${bloqueDePlanesPorActivar()}
     ${avisoDeBajas()}
     ${avisoDeHabilitacion()}
@@ -36151,7 +37380,7 @@ async function confirmWipe(){
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 /* Se sube a mano en cada cambio del panel. Si arriba no dice esta versión,
    estás viendo una copia vieja: recarga con Ctrl+Shift+R. */
-const PANEL_VERSION = 'v2026-12-29e · mensaje con horarios libres';
+const PANEL_VERSION = 'v2026-12-30c · DISC y Zavic por enlace, informe con los dos logos y cobro por evaluado';
 document.getElementById('versionLabel').textContent = PANEL_VERSION;
 document.getElementById('storageModeNote').innerHTML =
   STORAGE_MODE==='api'

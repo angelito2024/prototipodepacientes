@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>Evaluación psicolaboral</title>
+<style>
+  :root{--tinta:#1f2430;--suave:#5b6577;--linea:#e2e6ee;--fondo:#f4f6fa;--papel:#fff;
+        --acento:#24546C;--acento2:#e7f0f4;--oro:#D8A854;--alerta:#a3381f}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--fondo);color:var(--tinta);
+       font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  header{background:var(--papel);border-bottom:1px solid var(--linea);position:sticky;top:0;z-index:5}
+  .cab{max-width:820px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:10px}
+  .cab img{width:34px;height:34px;object-fit:contain}
+  .cab b{font-size:14px;display:block;line-height:1.2}
+  .cab small{font-size:12px;color:var(--suave)}
+  .caja{max-width:820px;margin:0 auto;padding:16px 16px 110px}
+  .tarjeta{background:var(--papel);border:1px solid var(--linea);border-radius:12px;padding:18px;margin:12px 0}
+  h1{font-size:20px;margin:0 0 6px} h2{font-size:17px;margin:0 0 8px}
+  p{margin:8px 0;color:#39404f}
+  .paraquien{background:var(--acento2);border:1px solid #c8dbe4;border-radius:12px;padding:14px 16px;margin:14px 0}
+  .paraquien .et{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:#3b6577;font-weight:700}
+  .paraquien .quien{font-size:20px;font-weight:700;margin-top:2px}
+  .sello{width:90px;height:90px;object-fit:contain;display:block;margin:6px auto 10px}
+  .centrado{text-align:center}
+  .frase{font-style:italic;color:#4a5365;border-top:1px solid var(--linea);padding-top:12px;margin-top:14px}
+  label{display:block;font-size:13.5px;font-weight:600;margin:10px 0 4px}
+  input,select{width:100%;font:inherit;padding:11px 12px;border:1.5px solid var(--linea);border-radius:10px;background:#fbfcfe;color:var(--tinta)}
+  .fila2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+  button{font:inherit;font-weight:600;border-radius:10px;border:1.5px solid var(--linea);background:var(--papel);
+         color:var(--tinta);padding:12px 16px;cursor:pointer}
+  button.principal{background:var(--acento);border-color:var(--acento);color:#fff}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .noyo{background:none;border:0;color:var(--suave);text-decoration:underline;font-weight:400}
+  .aviso{background:#fdf3ef;border:1px solid #e7c3b6;color:var(--alerta);border-radius:10px;padding:12px 14px;margin:12px 0}
+  .pie{position:fixed;left:0;right:0;bottom:0;background:var(--papel);border-top:1px solid var(--linea);
+       padding:10px 16px calc(10px + env(safe-area-inset-bottom));z-index:6}
+  .pie .in{max-width:820px;margin:0 auto;display:flex;gap:10px}
+  .pie .in button.principal{flex:1}
+  /* La hoja: ocho cuadros en dos filas, como en papel. En el celular, dos por fila. */
+  .hoja{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  @media (max-width:640px){ .hoja{grid-template-columns:repeat(2,1fr)} .fila2{grid-template-columns:1fr} }
+  .cuadro{background:#111;padding:7px;border-radius:6px;cursor:pointer;position:relative}
+  .cuadro canvas{display:block;width:100%;aspect-ratio:1;background:#fff}
+  .cuadro .num{position:absolute;top:-8px;left:-8px;background:var(--oro);color:#fff;font-weight:700;font-size:13px;
+               width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+  .cuadro .tit{color:#fff;font-size:12px;margin-top:5px;min-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cuadro.vacio .tit{color:#ffd88a}
+  .lienzo{background:#111;padding:10px;border-radius:8px;margin:0 auto}
+  .lienzo canvas{display:block;width:100%;aspect-ratio:1;background:#fff;touch-action:none;cursor:crosshair}
+  .herr{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+  .herr button{padding:9px 12px;font-size:14px}
+  .herr button.on{background:var(--acento2);border-color:var(--acento)}
+  .elige{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+  @media (max-width:640px){ .elige{grid-template-columns:repeat(4,1fr)} }
+  .elige label{margin:0;position:relative;cursor:pointer}
+  .elige input{position:absolute;opacity:0;width:0;height:0}
+  .elige canvas{width:100%;aspect-ratio:1;border:3px solid var(--linea);border-radius:6px;background:#fff;display:block}
+  .elige input:checked + canvas{border-color:var(--acento);box-shadow:0 0 0 2px var(--acento)}
+  .elige span{display:block;text-align:center;font-size:12px;color:var(--suave)}
+  .guardado{font-size:12px;color:var(--suave);text-align:center;margin-top:4px}
+  .cab .emp{margin-left:auto;max-height:34px;max-width:120px;object-fit:contain}
+  .logos{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;margin:4px 0 10px}
+  .logos img{max-height:80px;max-width:170px;object-fit:contain}
+  .avance{height:6px;background:var(--linea);border-radius:4px;overflow:hidden;margin:6px 0 12px}
+  .avance i{display:block;height:100%;background:var(--acento)}
+  .palabras{width:100%;border-collapse:collapse}
+  .palabras td{padding:7px 4px;border-bottom:1px solid var(--linea);font-size:16px}
+  .palabras th{font-size:12px;color:var(--suave);font-weight:700;padding:4px}
+  .palabras button{padding:9px 0;width:76px;font-size:14px}
+  .palabras button.mas.on{background:#e3f1ea;border-color:#2f855a;color:#1f6a46}
+  .palabras button.menos.on{background:#fdecea;border-color:#c0392b;color:#a3281b}
+  .opcion{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;margin:8px 0;font-weight:400}
+  .opcion .pt{flex:0 0 34px;height:34px;border-radius:50%;border:2px solid var(--linea);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--suave)}
+  .opcion.on{border-color:var(--acento);background:var(--acento2)}
+  .opcion.on .pt{background:var(--acento);border-color:var(--acento);color:#fff}
+  .situacion{font-weight:700;font-size:17px;margin:4px 0 10px}
+</style>
+</head>
+<body>
+<header><div class="cab"><img id="logo" alt="" hidden><span><b id="centro">Cargando…</b><small id="sub"></small></span><img id="logoEmp" class="emp" alt="" hidden></div></header>
+<div class="caja" id="app"></div>
+<div class="pie" id="pie" hidden><div class="in" id="pieIn"></div><div class="guardado" id="guardado"></div></div>
+<script>
+'use strict';
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const API = '../api/laboral.php';
+const CLAVE = 'laboral_' + TOKEN.slice(0, 16);
+const S = 600;               // tamaño interno de cada cuadro, en píxeles
+let info = null, est = null, actual = -1, inicioCuadro = 0, trazando = null, grosor = 'fino', PR = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* Los ocho estímulos del Wartegg, en coordenadas de 0 a 1 dentro del cuadro. */
+function estimulo(ctx, i, s){
+  ctx.save(); ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.lineCap = 'butt';
+  const L = (x1, y1, x2, y2, w) => { ctx.lineWidth = w * s; ctx.beginPath(); ctx.moveTo(x1*s, y1*s); ctx.lineTo(x2*s, y2*s); ctx.stroke(); };
+  switch(i){
+    case 0: ctx.beginPath(); ctx.arc(.46*s, .52*s, .018*s, 0, Math.PI*2); ctx.fill(); break;
+    case 1: ctx.lineWidth = .012*s; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(.255*s, .315*s);
+            ctx.bezierCurveTo(.275*s, .27*s, .295*s, .27*s, .305*s, .3*s); ctx.bezierCurveTo(.315*s, .33*s, .335*s, .33*s, .35*s, .285*s); ctx.stroke(); break;
+    case 2: L(.16, 1, .16, .87, .014); L(.285, 1, .285, .73, .014); L(.41, 1, .41, .58, .014); break;
+    case 3: ctx.fillRect(.635*s, .225*s, .075*s, .075*s); break;
+    case 4: L(.045, .94, .2, .745, .013); L(.17, .6, .34, .76, .013); break;
+    case 5: L(.25, .27, .57, .27, .013); L(.76, .42, .76, .6, .013); break;
+    case 6: ctx.lineWidth = .008*s; ctx.setLineDash([.012*s, .012*s]); ctx.beginPath();
+            ctx.arc(.7*s, .77*s, .055*s, -.15*Math.PI, 1.15*Math.PI); ctx.stroke(); break;
+    case 7: ctx.lineWidth = .008*s; ctx.beginPath(); ctx.ellipse(.45*s, .48*s, .29*s, .29*s, 0, Math.PI, 2*Math.PI); ctx.stroke(); break;
+  }
+  ctx.restore();
+}
+function nuevoEstado(){
+  const base = {paso: 'portada', datos: {nombre: '', edad: '', sexo: '', grado: '', profesion: '', lugar: ''}, inicio: Date.now(), idx: 0};
+  if(info.tipo === 'disc') return {...base, grupos: Array.from({length: 28}, () => ({mas: -1, menos: -1}))};
+  if(info.tipo === 'zavic') return {...base, situaciones: Array.from({length: 20}, () => [0, 0, 0, 0])};
+  return {...base, cuadros: Array.from({length: 8}, () => ({trazos: [], titulo: '', orden: 0, segundos: 0})),
+          preferencias: {masGusto: 0, menosGusto: 0, masFacil: 0, masDificil: 0}};
+}
+/* Lo dibujado se guarda en este aparato mientras se trabaja: si el
+   navegador cierra la pestaña al ir a otra aplicación, no se pierde. */
+function guardarLocal(){ try{ localStorage.setItem(CLAVE, JSON.stringify(est)); const g = $('guardado'); if(g) g.textContent = 'Tu avance se guarda solo en este equipo'; }catch(e){} }
+function cargarLocal(){
+  try{
+    const x = JSON.parse(localStorage.getItem(CLAVE) || 'null'); if(!x) return null;
+    if(info.tipo === 'disc' && Array.isArray(x.grupos) && x.grupos.length === 28) return x;
+    if(info.tipo === 'zavic' && Array.isArray(x.situaciones) && x.situaciones.length === 20) return x;
+    if(info.tipo === 'wartegg' && Array.isArray(x.cuadros) && x.cuadros.length === 8) return x;
+  }catch(e){} return null;
+}
+
+function pintar(ctx, i, s, conEstimulo = true){
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, s, s);
+  if(conEstimulo) estimulo(ctx, i, s);
+  ctx.strokeStyle = '#111'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for(const t of est.cuadros[i].trazos){
+    ctx.lineWidth = (t.g === 'grueso' ? .016 : .007) * s;
+    ctx.beginPath();
+    t.p.forEach(([x, y], k) => k ? ctx.lineTo(x*s, y*s) : ctx.moveTo(x*s, y*s));
+    if(t.p.length === 1){ ctx.lineTo(t.p[0][0]*s + .1, t.p[0][1]*s); }
+    ctx.stroke();
+  }
+}
+function siguienteOrden(){ return Math.max(0, ...est.cuadros.map(c => c.orden)) + 1; }
+function pie(botones){
+  $('pie').hidden = !botones; $('pieIn').innerHTML = botones || '';
+}
+
+/* ---------------- pantallas ---------------- */
+function portada(){
+  const m = info.marca || {};
+  $('app').innerHTML = `<div class="tarjeta centrado">
+      <div class="logos">${m.logo ? `<img src="../${esc(m.logo)}" alt="${esc(m.centro || '')}">` : ''}${info.empresaLogo ? `<img src="${info.empresaLogo}" alt="${esc(info.empresa)}">` : ''}</div>
+      <h1>Evaluación psicolaboral</h1>
+      <p>${esc(m.centro || '')}${info.empresa ? ` · por encargo de <b>${esc(info.empresa)}</b>` : ''}</p>
+      <div class="paraquien" style="text-align:left"><div class="et">Este enlace es para</div>
+        <div class="quien">${esc(info.paraQuien || '')}</div>
+        <div style="font-size:14px;color:#3b6577;margin-top:4px">Prueba: ${esc(info.prueba)}</div></div>
+      <p style="text-align:left">${esc(m.mensaje || '')}</p>
+      <button class="principal" style="width:100%" onclick="est.paso='datos'; guardarLocal(); mostrar()">Sí, soy yo: empezar</button>
+      <button class="noyo" onclick="alert('Entonces este enlace no es para ti. Avísale a quien te lo envió, por favor.')">No soy esta persona</button>
+    </div>`;
+  pie('');
+}
+function datos(){
+  const d = est.datos, o = info.datos || {};
+  for(const k of ['edad', 'grado', 'profesion']) if(!d[k] && o[k]) d[k] = o[k];
+  const sel = (v, ops) => ops.map(x => `<option${x === v ? ' selected' : ''}>${x}</option>`).join('');
+  $('app').innerHTML = `<div class="tarjeta"><h2>Tus datos</h2>
+    <label>Nombre completo</label><input id="d_nombre" value="${esc(d.nombre)}" autocomplete="name">
+    <div class="fila2">
+      <div><label>Edad</label><input id="d_edad" inputmode="numeric" value="${esc(d.edad)}"></div>
+      <div><label>Sexo</label><select id="d_sexo"><option value=""></option>${sel(d.sexo, ['Femenino', 'Masculino'])}</select></div>
+      <div><label>Grado de escolaridad</label><input id="d_grado" value="${esc(d.grado)}"></div>
+      <div><label>Profesión u ocupación</label><input id="d_profesion" value="${esc(d.profesion)}"></div>
+    </div>
+    <label>Lugar de nacimiento</label><input id="d_lugar" value="${esc(d.lugar)}"></div>`;
+  pie(`<button onclick="leerDatos(); est.paso='portada'; mostrar()">Atrás</button><button class="principal" onclick="irAInstrucciones()">Siguiente</button>`);
+}
+function leerDatos(){ for(const k of ['nombre', 'edad', 'sexo', 'grado', 'profesion', 'lugar']){ const el = $('d_' + k); if(el) est.datos[k] = el.value.trim(); } guardarLocal(); }
+function irAInstrucciones(){
+  leerDatos();
+  if(!est.datos.nombre){ alert('Escribe tu nombre completo.'); return; }
+  est.paso = 'instrucciones'; guardarLocal(); mostrar();
+}
+function instrucciones(){
+  if(info.tipo === 'disc'){
+    $('app').innerHTML = `<div class="tarjeta"><h2>Cómo se hace</h2>
+      <p>Vas a ver <b>28 grupos de cuatro palabras</b>.</p>
+      <p>En cada grupo marca <b>MÁS</b> en la palabra que <b>más</b> se parece a ti, y <b>MENOS</b> en la que <b>menos</b> se parece a ti.</p>
+      <p>Una sola de cada una por grupo, y no puede ser la misma palabra. Las otras dos quedan sin marcar.</p>
+      <p>Responde pensando en cómo eres <b>en el trabajo</b>, no en cómo te gustaría ser. No hay respuestas buenas ni malas: lo primero que piensas suele ser lo más acertado.</p></div>`;
+    pie(`<button onclick="est.paso='datos'; mostrar()">Atrás</button><button class="principal" onclick="est.paso='disc'; guardarLocal(); mostrar()">Empezar</button>`);
+    return;
+  }
+  if(info.tipo === 'zavic'){
+    $('app').innerHTML = `<div class="tarjeta"><h2>Cómo se hace</h2>
+      <p>Vas a leer <b>20 situaciones</b>, cada una con cuatro respuestas.</p>
+      <p>Ordénalas según la importancia que tienen <b>para ti</b>: toca primero la <b>más importante</b> (recibe un 4), luego la siguiente (3), luego la otra (2); la que queda recibe el 1.</p>
+      <p>Si te equivocas, toca «Volver a ordenar».</p>
+      <p><b>Ejemplo:</b> frente a un vidrio sucio que te molesta, podrías ordenar: «Lo limpiaría» 4, «Le pediría al personal de limpieza que lo haga» 3, «Me quedaría callado» 2, «Se lo diría al jefe» 1.</p>
+      <p>No hay respuestas buenas ni malas: responde con sinceridad.</p></div>`;
+    pie(`<button onclick="est.paso='datos'; mostrar()">Atrás</button><button class="principal" onclick="est.paso='zavic'; guardarLocal(); mostrar()">Empezar</button>`);
+    return;
+  }
+  $('app').innerHTML = `<div class="tarjeta"><h2>Cómo se hace</h2>
+    <p>Vas a ver <b>ocho cuadros</b>. En cada uno hay un pequeño trazo.</p>
+    <p>En cada cuadro haz un <b>dibujo a partir de ese trazo</b>: lo que se te ocurra. No importa si dibujas bien o mal; no hay dibujos buenos ni malos.</p>
+    <p>Puedes empezar por el cuadro que quieras y en el orden que quieras.</p>
+    <p>Dibuja con el dedo (en el celular) o con el mouse (en la computadora). Al terminar cada dibujo, ponle un <b>título</b>.</p>
+    <p>Hazlo con calma, en un lugar tranquilo y sin ayuda de nadie.</p></div>`;
+  pie(`<button onclick="est.paso='datos'; mostrar()">Atrás</button><button class="principal" onclick="est.paso='hoja'; guardarLocal(); mostrar()">Empezar a dibujar</button>`);
+}
+function hoja(){
+  const hechos = est.cuadros.filter(c => c.trazos.length).length;
+  $('app').innerHTML = `<div class="tarjeta"><h2>Los ocho cuadros</h2>
+    <p>Toca un cuadro para dibujar en él. Llevas <b>${hechos} de 8</b>.</p>
+    <div class="hoja">${est.cuadros.map((c, i) => `<div class="cuadro${c.trazos.length ? '' : ' vacio'}" onclick="abrirCuadro(${i})">
+        ${c.orden ? `<span class="num">${c.orden}</span>` : ''}<canvas width="200" height="200" data-c="${i}"></canvas>
+        <div class="tit">${c.trazos.length ? esc(c.titulo || 'Sin título') : 'Toca para dibujar'}</div></div>`).join('')}</div></div>`;
+  document.querySelectorAll('canvas[data-c]').forEach(cv => pintar(cv.getContext('2d'), Number(cv.dataset.c), 200));
+  const faltaTitulo = est.cuadros.some(c => c.trazos.length && !c.titulo.trim());
+  pie(`<button onclick="est.paso='instrucciones'; mostrar()">Atrás</button>
+       <button class="principal" ${hechos < 8 || faltaTitulo ? 'disabled' : ''} onclick="est.paso='preguntas'; guardarLocal(); mostrar()">${hechos < 8 ? `Faltan ${8 - hechos} dibujos` : faltaTitulo ? 'Falta poner títulos' : 'Siguiente'}</button>`);
+}
+function abrirCuadro(i){ actual = i; inicioCuadro = Date.now(); est.paso = 'cuadro'; mostrar(); }
+function cuadro(){
+  const i = actual, c = est.cuadros[i];
+  const lado = Math.min(window.innerWidth - 32, window.innerHeight - 300, 620);
+  $('app').innerHTML = `<div class="tarjeta"><h2>Cuadro ${i + 1}</h2>
+    <p style="font-size:14px">Haz un dibujo a partir del trazo que ya está en el cuadro.</p>
+    <div class="lienzo" style="max-width:${Math.max(260, lado)}px"><canvas id="lienzo" width="${S}" height="${S}"></canvas></div>
+    <div class="herr">
+      <button id="hFino" class="${grosor === 'fino' ? 'on' : ''}" onclick="grosor='fino'; marcarGrosor()">✏ Fino</button>
+      <button id="hGrueso" class="${grosor === 'grueso' ? 'on' : ''}" onclick="grosor='grueso'; marcarGrosor()">🖍 Grueso</button>
+      <button onclick="deshacer()">↶ Deshacer</button>
+      <button onclick="borrarCuadro()">🗑 Borrar este cuadro</button>
+    </div>
+    <label>Título de este dibujo</label><input id="titulo" value="${esc(c.titulo)}" maxlength="200" placeholder="¿Qué dibujaste?" oninput="est.cuadros[actual].titulo=this.value; guardarLocal()"></div>`;
+  pie(`<button class="principal" onclick="cerrarCuadro()">Listo, volver a los cuadros</button>`);
+  const cv = $('lienzo'), ctx = cv.getContext('2d');
+  pintar(ctx, i, S);
+  const punto = ev => { const r = cv.getBoundingClientRect(); return [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; };
+  cv.addEventListener('pointerdown', ev => {
+    ev.preventDefault(); cv.setPointerCapture(ev.pointerId);
+    if(!c.orden) c.orden = siguienteOrden();      // el orden en que se empezó cada cuadro
+    trazando = {g: grosor, p: [punto(ev).map(n => Math.round(n * 1000) / 1000)]};
+    c.trazos.push(trazando); pintar(ctx, i, S);
+  });
+  cv.addEventListener('pointermove', ev => {
+    if(!trazando) return; ev.preventDefault();
+    const p = punto(ev).map(n => Math.round(n * 1000) / 1000), u = trazando.p[trazando.p.length - 1];
+    if(Math.abs(p[0] - u[0]) + Math.abs(p[1] - u[1]) < .003) return;
+    trazando.p.push(p);
+    ctx.strokeStyle = '#111'; ctx.lineCap = 'round'; ctx.lineWidth = (trazando.g === 'grueso' ? .016 : .007) * S;
+    ctx.beginPath(); ctx.moveTo(u[0]*S, u[1]*S); ctx.lineTo(p[0]*S, p[1]*S); ctx.stroke();
+  });
+  const fin = () => { if(trazando){ trazando = null; guardarLocal(); } };
+  cv.addEventListener('pointerup', fin); cv.addEventListener('pointercancel', fin);
+}
+function marcarGrosor(){ $('hFino').classList.toggle('on', grosor === 'fino'); $('hGrueso').classList.toggle('on', grosor === 'grueso'); }
+function deshacer(){ const c = est.cuadros[actual]; c.trazos.pop(); if(!c.trazos.length) c.orden = 0; reordenar(); pintar($('lienzo').getContext('2d'), actual, S); guardarLocal(); }
+function borrarCuadro(){ if(!confirm('¿Borrar todo lo dibujado en este cuadro?')) return; const c = est.cuadros[actual]; c.trazos = []; c.orden = 0; reordenar(); pintar($('lienzo').getContext('2d'), actual, S); guardarLocal(); }
+/* Si se borra un cuadro, el orden de los demás se corre para no dejar huecos. */
+function reordenar(){ est.cuadros.filter(c => c.orden).sort((a, b) => a.orden - b.orden).forEach((c, k) => c.orden = k + 1); }
+function cerrarCuadro(){
+  const c = est.cuadros[actual];
+  c.segundos += Math.round((Date.now() - inicioCuadro) / 1000);
+  if(c.trazos.length && !c.titulo.trim()){ $('titulo').focus(); alert('Ponle un título a tu dibujo.'); return; }
+  est.paso = 'hoja'; actual = -1; guardarLocal(); mostrar(); window.scrollTo(0, 0);
+}
+function preguntas(){
+  const p = est.preferencias;
+  const bloque = (k, t) => `<div style="margin:16px 0"><b>${t}</b><div class="elige">${est.cuadros.map((c, i) => `<label>
+      <input type="radio" name="${k}" value="${i + 1}" ${p[k] === i + 1 ? 'checked' : ''} onchange="est.preferencias.${k}=${i + 1}; guardarLocal()">
+      <canvas width="120" height="120" data-c="${i}"></canvas><span>${i + 1}</span></label>`).join('')}</div></div>`;
+  $('app').innerHTML = `<div class="tarjeta"><h2>Para terminar</h2><p>Elige un dibujo en cada pregunta.</p>
+    ${bloque('masGusto', 'El dibujo que más te gustó')}${bloque('menosGusto', 'El dibujo que menos te gustó')}
+    ${bloque('masFacil', 'El que te pareció más fácil')}${bloque('masDificil', 'El que te pareció más difícil')}</div>`;
+  document.querySelectorAll('canvas[data-c]').forEach(cv => pintar(cv.getContext('2d'), Number(cv.dataset.c), 120));
+  pie(`<button onclick="est.paso='hoja'; mostrar()">Atrás</button><button class="principal" id="btnEnviar" onclick="enviar()">Enviar mi prueba</button>`);
+}
+async function enviar(){
+  const p = est.preferencias;
+  if(!p.masGusto || !p.menosGusto || !p.masFacil || !p.masDificil){ alert('Falta responder alguna de las cuatro preguntas.'); return; }
+  const b = $('btnEnviar'); b.disabled = true; b.textContent = 'Enviando…';
+  const cv = document.createElement('canvas'); cv.width = cv.height = S; const ctx = cv.getContext('2d');
+  const cuadros = est.cuadros.map((c, i) => { pintar(ctx, i, S); return {imagen: cv.toDataURL('image/png'), titulo: c.titulo, orden: c.orden, trazos: c.trazos.length, segundos: c.segundos}; });
+  try{
+    const r = await fetch(`${API}?accion=enviar&t=${encodeURIComponent(TOKEN)}`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({datos: est.datos, cuadros, preferencias: p, segundos: Math.round((Date.now() - est.inicio) / 1000)})});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok || !j.ok) throw new Error(j.error || 'No se pudo enviar.');
+    try{ localStorage.removeItem(CLAVE); }catch(e){}
+    est.paso = 'fin'; mostrar();
+  }catch(e){ b.disabled = false; b.textContent = 'Enviar mi prueba'; alert(e.message + '\n\nTu avance sigue guardado: vuelve a intentarlo.'); }
+}
+/* ---------------- DISC: un grupo por pantalla ---------------- */
+function disc(){
+  const i = Math.min(27, Math.max(0, est.idx)), g = est.grupos[i], pal = PR.disc.grupos[i];
+  const hechos = est.grupos.filter(x => x.mas >= 0 && x.menos >= 0).length;
+  $('app').innerHTML = `<div class="tarjeta"><h2>Grupo ${i + 1} de 28</h2>
+    <div class="avance"><i style="width:${Math.round(hechos / 28 * 100)}%"></i></div>
+    <p style="font-size:14px">Marca la palabra que <b>más</b> se parece a ti y la que <b>menos</b>.</p>
+    <table class="palabras"><thead><tr><th style="text-align:left">Palabra</th><th>MÁS</th><th>MENOS</th></tr></thead><tbody>
+      ${pal.map((w, k) => `<tr><td>${esc(w)}</td>
+        <td style="text-align:center"><button class="mas${g.mas === k ? ' on' : ''}" onclick="marcarDisc(${k},'mas')">${g.mas === k ? '✓ Más' : 'Más'}</button></td>
+        <td style="text-align:center"><button class="menos${g.menos === k ? ' on' : ''}" onclick="marcarDisc(${k},'menos')">${g.menos === k ? '✓ Menos' : 'Menos'}</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+  const listo = g.mas >= 0 && g.menos >= 0;
+  pie(`<button onclick="${i ? 'est.idx--; guardarLocal(); mostrar()' : "est.paso='instrucciones'; mostrar()"}">Atrás</button>
+       ${i < 27 ? `<button class="principal" ${listo ? '' : 'disabled'} onclick="est.idx++; guardarLocal(); mostrar(); window.scrollTo(0,0)">${listo ? 'Siguiente' : 'Marca MÁS y MENOS'}</button>`
+                : `<button class="principal" id="btnEnviar" ${hechos === 28 ? '' : 'disabled'} onclick="enviarOpciones()">${hechos === 28 ? 'Enviar mi prueba' : `Faltan ${28 - hechos} grupos`}</button>`}`);
+}
+function marcarDisc(k, cual){
+  const g = est.grupos[est.idx], otro = cual === 'mas' ? 'menos' : 'mas';
+  g[cual] = g[cual] === k ? -1 : k;
+  if(g[otro] === k) g[otro] = -1;      // la misma palabra no puede ser las dos cosas
+  guardarLocal(); mostrar();
+  // Con las dos marcadas pasa sola al siguiente grupo: es lo que uno haría a mano.
+  if(g.mas >= 0 && g.menos >= 0 && est.idx < 27){ const i = est.idx; setTimeout(() => { if(est.idx === i && est.paso === 'disc'){ est.idx++; guardarLocal(); mostrar(); window.scrollTo(0, 0); } }, 450); }
+}
+
+/* ---------------- Zavic: una situación por pantalla ---------------- */
+function zavic(){
+  const i = Math.min(19, Math.max(0, est.idx)), v = est.situaciones[i], [txt, ops] = PR.zavic.situaciones[i];
+  const hechos = est.situaciones.filter(x => [...x].sort().join() === '1,2,3,4').length;
+  const listo = [...v].sort().join() === '1,2,3,4';
+  const siguiente = 4 - v.filter(Boolean).length;
+  $('app').innerHTML = `<div class="tarjeta"><h2>Situación ${i + 1} de 20</h2>
+    <div class="avance"><i style="width:${Math.round(hechos / 20 * 100)}%"></i></div>
+    <div class="situacion">${esc(txt)}</div>
+    <p style="font-size:14px">${listo ? 'Ya están ordenadas.' : `Toca la respuesta que le darías un <b>${siguiente}</b>${siguiente === 4 ? ' (la más importante para ti)' : ''}.`}</p>
+    ${ops.map((o, k) => `<button class="opcion${v[k] ? ' on' : ''}" onclick="marcarZavic(${k})"><span class="pt">${v[k] || ''}</span><span>${'ABCD'[k]}) ${esc(o)}</span></button>`).join('')}
+    <button class="noyo" onclick="est.situaciones[est.idx]=[0,0,0,0]; guardarLocal(); mostrar()">Volver a ordenar</button></div>`;
+  pie(`<button onclick="${i ? 'est.idx--; guardarLocal(); mostrar()' : "est.paso='instrucciones'; mostrar()"}">Atrás</button>
+       ${i < 19 ? `<button class="principal" ${listo ? '' : 'disabled'} onclick="est.idx++; guardarLocal(); mostrar(); window.scrollTo(0,0)">${listo ? 'Siguiente' : 'Ordena las cuatro'}</button>`
+                : `<button class="principal" id="btnEnviar" ${hechos === 20 ? '' : 'disabled'} onclick="enviarOpciones()">${hechos === 20 ? 'Enviar mi prueba' : `Faltan ${20 - hechos} situaciones`}</button>`}`);
+}
+function marcarZavic(k){
+  const v = est.situaciones[est.idx];
+  if(v[k]) return;
+  v[k] = 4 - v.filter(Boolean).length;
+  // Con tres elegidas, la que queda es la menos importante.
+  if(v.filter(Boolean).length === 3) v[v.indexOf(0)] = 1;
+  guardarLocal(); mostrar();
+}
+async function enviarOpciones(){
+  const b = $('btnEnviar'); b.disabled = true; b.textContent = 'Enviando…';
+  const cuerpo = {datos: est.datos, segundos: Math.round((Date.now() - est.inicio) / 1000)};
+  if(info.tipo === 'disc') cuerpo.grupos = est.grupos; else cuerpo.situaciones = est.situaciones;
+  try{
+    const r = await fetch(`${API}?accion=enviar&t=${encodeURIComponent(TOKEN)}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(cuerpo)});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok || !j.ok) throw new Error(j.error || 'No se pudo enviar.');
+    try{ localStorage.removeItem(CLAVE); }catch(e){}
+    est.paso = 'fin'; mostrar();
+  }catch(e){ b.disabled = false; b.textContent = 'Enviar mi prueba'; alert(e.message + '\n\nTu avance sigue guardado: vuelve a intentarlo.'); }
+}
+
+function finalizado(){
+  $('app').innerHTML = `<div class="tarjeta centrado"><div style="font-size:46px">✅</div><h1>¡Listo, gracias!</h1>
+    <p>Tu prueba llegó al centro. Ya puedes cerrar esta página.</p>
+    ${info && info.marca && info.marca.frase ? `<p class="frase">${esc(info.marca.frase)}</p>` : ''}</div>`;
+  pie('');
+}
+function mostrar(){
+  ({portada, datos, instrucciones, hoja, cuadro, preguntas, disc, zavic, fin: finalizado})[est.paso === 'cuadro' && actual < 0 ? 'hoja' : est.paso]();
+}
+function cerrado(msg, marca){
+  if(marca) ponerMarca(marca);
+  $('app').innerHTML = `<div class="tarjeta centrado"><h1>Enlace cerrado</h1><p>${esc(msg)}</p></div>`; pie('');
+}
+function ponerMarca(m){ $('centro').textContent = m.centro || 'Centro Psicológico'; if(m.logo){ $('logo').src = '../' + m.logo; $('logo').hidden = false; } }
+
+(async function(){
+  try{
+    const r = await fetch(`${API}?accion=abrir&t=${encodeURIComponent(TOKEN)}`);
+    const j = await r.json();
+    if(j.cerrada) return cerrado(j.error, j.marca);
+    if(!r.ok || !j.ok) return cerrado(j.error || 'Este enlace no es válido.');
+    info = j; ponerMarca(j.marca || {}); $('sub').textContent = 'Evaluación psicolaboral' + (j.empresa ? ' · ' + j.empresa : '');
+    if(!['wartegg', 'disc', 'zavic'].includes(j.tipo)) return cerrado('Esta prueba todavía no se puede responder aquí. Escríbele al centro.');
+    if(j.empresaLogo){ $('logoEmp').src = j.empresaLogo; $('logoEmp').hidden = false; }
+    if(j.tipo !== 'wartegg'){
+      const rp = await fetch('pruebas.json', {cache: 'no-store'}); PR = await rp.json();
+    }
+    est = cargarLocal() || nuevoEstado();
+    const enCurso = {wartegg: 'hoja', disc: 'disc', zavic: 'zavic'}[j.tipo];
+    if(est.paso === 'fin' || est.paso === 'cuadro' || (j.tipo !== 'wartegg' && ['hoja', 'preguntas'].includes(est.paso))) est.paso = enCurso;
+    mostrar();
+  }catch(e){ cerrado('No se pudo abrir la prueba. Revisa tu conexión y vuelve a abrir el enlace.'); }
+})();
+</script>
+</body>
+</html>

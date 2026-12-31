@@ -1,0 +1,60 @@
+{
+  "disc": {
+    "nombre": "DISC (estilo de comportamiento)",
+    "grupos": [
+      ["Entusiasta","Rápido(a)","Lógico(a)","Apacible"],
+      ["Cauteloso(a)","Decidido(a)","Receptivo(a)","Bondadoso(a)"],
+      ["Amigable","Preciso(a)","Franco(a)","Tranquilo(a)"],
+      ["Elocuente","Controlado(a)","Tolerante","Decisivo(a)"],
+      ["Atrevido(a)","Concienzudo(a)","Comunicativo(a)","Moderado(a)"],
+      ["Ameno(a)","Ingenioso(a)","Investigador(a)","Acepta riesgos"],
+      ["Expresivo(a)","Cuidadoso(a)","Dominante","Sensible"],
+      ["Extrovertido(a)","Precavido(a)","Constante","Impaciente"],
+      ["Discreto(a)","Complaciente","Encantador(a)","Insistente"],
+      ["Valeroso(a)","Anima a los demás","Pacífico(a)","Perfeccionista"],
+      ["Reservado(a)","Atento(a)","Osado(a)","Alegre"],
+      ["Estimulante","Gentil","Perceptivo(a)","Independiente"],
+      ["Competitivo(a)","Considerado(a)","Alegre","Sagaz"],
+      ["Meticuloso(a)","Obediente","Ideas firmes","Alentador(a)"],
+      ["Popular","Reflexivo(a)","Tenaz","Calmado(a)"],
+      ["Analítico(a)","Audaz","Leal","Promotor(a)"],
+      ["Sociable","Paciente","Autosuficiente","Certero(a)"],
+      ["Adaptable","Resuelto(a)","Prevenido(a)","Vivaz"],
+      ["Agresivo(a)","Impetuoso(a)","Amistoso(a)","Discerniente"],
+      ["De trato fácil","Compasivo(a)","Cauto(a)","Habla directo"],
+      ["Evaluador(a)","Generoso(a)","Animado(a)","Persistente"],
+      ["Impulsivo(a)","Cuida los detalles","Enérgico(a)","Tranquilo(a)"],
+      ["Sociable","Sistemático(a)","Vigoroso(a)","Tolerante"],
+      ["Cautivador(a)","Contento(a)","Exigente","Apegado(a) a las normas"],
+      ["Le agrada discutir","Metódico(a)","Comedido(a)","Desenvuelto(a)"],
+      ["Jovial","Preciso(a)","Directo(a)","Ecuánime"],
+      ["Inquieto(a)","Amable","Elocuente","Cuidadoso(a)"],
+      ["Prudente","Pionero(a)","Espontáneo(a)","Colaborador(a)"]
+    ]
+  },
+  "zavic": {
+    "nombre": "Zavic (valores e intereses)",
+    "situaciones": [
+      ["Si usted tuviera la habilidad y condiciones adecuadas, ¿a qué se dedicaría?", ["A modificar todos los jardines de la ciudad.","A obtener logros por medio de la política.","A prestar dinero a altos intereses.","A cumplir con las obligaciones que su religión le impone."]],
+      ["Cuando ve un accidente, usted:", ["Se pone a orar con la persona accidentada.","Pide una ambulancia.","Cuida las pertenencias del accidentado.","Trata de detener al culpable."]],
+      ["Es usted maestro de primaria y uno de sus alumnos le ofrece un costoso obsequio con el fin de obtener una mayor calificación. Usted:", ["Le dedicaría tiempo extra para nivelarlo.","Lo rechazaría amablemente y lo invitaría a estudiar.","Aceptaría el presente y le daría la calificación deseada, porque usted sabe que es inteligente.","Llamaría a sus padres para que paguen clases particulares."]],
+      ["Al conducir su automóvil, por descuido se pasa un alto. El agente de tránsito lo detiene y, para dejarlo seguir, le pide cierta suma de dinero. Usted:", ["Arranca su automóvil y deja al agente de tránsito.","Trata de llegar a un acuerdo para disminuir la cantidad de dinero.","Pide que le levanten la infracción correspondiente.","Amenaza al agente con reportarlo con sus superiores."]],
+      ["Prefiere una amistad que:", ["Sea activa y le guste reparar desperfectos en su hogar.","Se interese por ser líder en el sindicato del que forma parte.","Asista con frecuencia a eventos religiosos.","Se interese por emprender negocios."]],
+      ["Si al llegar a su trabajo encuentra un reloj en el lavabo del baño, usted:", ["Trataría de encontrar a su dueño.","Lo reporta a sus superiores y lo entrega.","No hace ningún comentario y espera a que lo busquen.","Lo deja donde lo encontró."]],
+      ["Un buen gobierno debería:", ["Ayudar a las clases necesitadas.","Ampliar las zonas turísticas de cinco estrellas.","Buscar a los mejores líderes de su partido.","Permitir que la religión sea oficial."]],
+      ["Un amigo suyo desea obtener un ascenso en su trabajo. Usted le aconseja:", ["Que sea cumplido y eficiente.","Que busque los errores del jefe para demostrar que él no es perfecto.","Que le prometa una manda a su santo de preferencia.","Que ofrezca una excelente comida a los dirigentes de la empresa."]],
+      ["Si al llegar a su casa observa que le están robando las llantas al automóvil de su vecino, usted:", ["Llamaría a la policía.","Llamaría a su vecino.","Pediría a los ladrones parte de lo que obtengan, a cambio de guardar silencio.","Mejor no haría nada y se metería a su casa."]],
+      ["Un empleado de 60 años, leal a la empresa durante 28 años, se queja del exceso de trabajo. Lo mejor sería:", ["Pedir un aumento de sueldo.","Recurrir al sindicato para que lo ayude.","Que recurra a su guía espiritual para que le diga cómo hacer que su trabajo no le pese.","Que solicite una persona que lo ayude."]],
+      ["Usted visita a un amigo enfermo. Lo mejor sería:", ["Convencerlo de acudir al seguro social para que su atención médica no le sea costosa.","Ofrecerle su ayuda para cuando tenga que acudir a sus citas médicas.","Como todo le ha salido mal últimamente, que vea a una persona para que le haga una limpia.","Contarle lo importantes que fueron las juntas de vecinos mientras estuvo hospitalizado."]],
+      ["Al salir de viaje, sus vecinos le piden cuidar su casa durante su ausencia. Usted:", ["Les dice que no, porque está muy ocupado esos días.","Atiende con gusto el pedido de sus vecinos.","A cambio les pide prestado el automóvil que no usarán en su viaje.","Acude al módulo de vigilancia del barrio para que le den mayor seguridad."]],
+      ["Si encuentra a un niño llorando solo en una tienda, usted:", ["Lo ayudaría a buscar a su familia en la tienda.","Lo llevaría al área de servicio al cliente para que ahí lo ayuden.","Pasaría de largo porque tiene prisa.","Lo llevaría a su casa, pero le cobraría a la mamá por el tiempo que perdió buscándola."]],
+      ["Si viviera en provincia y tuviera más ingresos de los que necesita, ¿qué preferiría hacer con el dinero?", ["Hacerlo producir para ayudar al desarrollo de la industria.","Donarlo para la construcción de una iglesia.","Darlo a una asociación en beneficio de las familias humildes del pueblo.","Apoyar al partido político con el que simpatiza."]],
+      ["Su hijo ha dejado los estudios por un tiempo. Usted:", ["Le sugiere que hable con sus profesores para que lo ayuden.","Le dice que haga lo que quiera, pues ya está grande.","Le pide que vuelva a cursar el año para aprobar los cursos pendientes.","Le da apoyo económico y moral para que supere este tropiezo."]],
+      ["¿A qué actividad prefiere dedicarse durante sus vacaciones?", ["Obtener experiencia en un negocio distinto del propio.","Participar en la campaña política de su localidad.","Asistir a un retiro organizado por la iglesia.","Visitar un lugar que no conoce, en compañía de su familia."]],
+      ["La familia de Pedro tiene un hijo que consume drogas y es amigo de su hijo desde pequeño. Al saberlo, usted:", ["Le pide a su hijo que no lo vuelva a ver.","Le sugiere a su familia que lo lleven a un centro especializado para que lo ayuden.","Le pide al muchacho que le regale a su hijo un reloj que le gusta, a cambio de no contárselo a sus padres.","Lo lleva a un centro de rehabilitación junto con su hijo, para que sienta que lo apoyan y no lo rechazan."]],
+      ["Su pareja le comenta que, al terminar sus actividades diarias, le queda mucho tiempo libre. Usted le sugiere:", ["Que dedique su tiempo a ser catequista de la iglesia.","Que venda productos por catálogo.","Que promueva reuniones entre los vecinos para resolver los problemas de la comunidad.","Que vaya con sus hijos a centros recreativos, si es posible."]],
+      ["Quiere pedirle un favor a un conocido, que beneficiará a la empresa donde trabaja. Usted:", ["Le explica los motivos y la necesidad por la que pide ese favor.","Le pide el favor sin mayor explicación.","Le hace creer que él será el más beneficiado, ofreciéndole una retribución.","Le sugiere a su jefe que sea él quien se lo pida y le explique la necesidad."]],
+      ["¿Cuál de las siguientes ocupaciones escogería?", ["Trabajar en forma independiente.","Ser encargado del área que a usted le gusta.","Dedicarse a estudios de la iglesia.","Trabajador social."]]
+    ]
+  }
+}

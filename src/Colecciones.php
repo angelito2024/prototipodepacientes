@@ -69,6 +69,8 @@ final class Colecciones
         'metaDelCentro',
         // La agenda propia de cada usuario (sus actividades): un documento por persona.
         'miAgenda',
+        // Evaluaciones laborales que encarga una empresa (30/12/2026): documento.
+        'evaluacionesLaborales',
     ];
 
     /**
@@ -106,6 +108,8 @@ final class Colecciones
         'cie10'              => [null,              null],
         // Cada quien lee y escribe SOLO la suya: para() la busca por su usuario.
         'miAgenda'           => [null,              null],
+        // Informes psicolaborales para empresas: quien hace informes.
+        'evaluacionesLaborales' => ['informes.editar', 'informes.editar'],
         'usuarios'           => ['usuarios.editar', 'usuarios.editar'],
         'roles'              => ['usuarios.editar', null],
         // Las pruebas psicológicas son material clínico: van con la
@@ -188,6 +192,11 @@ final class Colecciones
 
         // La agenda de cada usuario (29/12/2026): la clave nunca la elige el panel,
         // sale de la sesión, así nadie puede pedir la agenda de otra persona.
+        // Evaluaciones laborales (empresas, evaluados y cobros): un solo documento.
+        if ($clave === 'evaluacionesLaborales') {
+            return new Documento('evaluacionesLaborales');
+        }
+
         if ($clave === 'miAgenda') {
             return new Documento('agenda_' . (Auth::usuarioId() ?? 0));
         }

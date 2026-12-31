@@ -1002,6 +1002,29 @@ try {
             Http::ok(['ok' => true,
                 'numero' => \Centro\Correlativos::formateado('liquidacion', 'L', $anio)]);
 
+        case 'laboral_enlace':
+        case 'laboral_estado':
+        case 'laboral_respuestas':
+            // Pruebas laborales por enlace (db/56). Las ve y las crea quien
+            // hace informes: es el mismo permiso de la pestaña.
+            Auth::exigir();
+            if (!Auth::puede('informes.editar')) {
+                Auth::auditar('PERMISO_DENEGADO', Auth::usuarioId(), ['accion' => $accion], 'laboral_enlaces');
+                Http::error('No tiene permiso para las evaluaciones laborales.', 403);
+            }
+            if ($accion === 'laboral_enlace') {
+                if (Http::metodo() !== 'POST') {
+                    Http::error('Método no permitido.', 405);
+                }
+                $c = Http::cuerpo();
+                $token = \Centro\Laborales::crearEnlace((string) ($c['uid'] ?? ''), (string) ($c['prueba'] ?? ''), Auth::usuarioId());
+                Http::ok(['token' => $token, 'dias' => \Centro\Laborales::DIAS_DE_VIGENCIA]);
+            }
+            if ($accion === 'laboral_estado') {
+                Http::ok(['enlaces' => \Centro\Laborales::estado()]);
+            }
+            Http::ok(['respuestas' => \Centro\Laborales::respuestas((string) ($_GET['uid'] ?? ''))]);
+
         case 'coleccion':
             manejarColeccion();
 
